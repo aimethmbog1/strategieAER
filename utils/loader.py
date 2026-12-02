@@ -21,7 +21,16 @@ def get_data() -> AERData | None:
             "Charger un autre classeur (.xlsx)", type=["xlsx"], key="uploader_global"
         )
 
-    from .storage import charger_fichiers, enregistrer_fichiers
+    from .storage import charger_fichiers, enregistrer_fichiers, registre_a_change, version_base
+
+    # Un autre utilisateur a déposé un nouveau classeur depuis la lecture : on oublie la copie de session.
+    if (uploaded is None and "file_bytes" in st.session_state
+            and st.session_state.get("file_source", "").startswith(("base de données", "classeur par défaut", "enregistré dans la base"))
+            and registre_a_change("classeur_principal", st.session_state.get("_version_classeur_principal"))
+            and version_base("classeur_principal")):
+        for k in ("file_bytes", "file_name", "file_source", "_classeur_lu"):
+            st.session_state.pop(k, None)
+        st.toast("🔄 Un nouveau classeur principal a été déposé : il est maintenant utilisé.")
 
     if uploaded is not None:
         file_bytes = uploaded.getvalue()
@@ -32,12 +41,14 @@ def get_data() -> AERData | None:
             # Classeur partagé : enregistré dans la base pour toutes les sessions et tous les utilisateurs.
             if enregistrer_fichiers("classeur_principal", [{"fichier": uploaded.name, "contenu": file_bytes}],
                                     f"classeur principal remplacé : {uploaded.name}"):
+                st.session_state["_version_classeur_principal"] = version_base("classeur_principal")
                 st.session_state["file_source"] = "enregistré dans la base"
                 st.toast(f"{uploaded.name} enregistré dans la base de données", icon="💾")
             else:
                 st.session_state["file_source"] = "session uniquement (non enregistré)"
     elif "file_bytes" not in st.session_state:
         enregistres = charger_fichiers("classeur_principal")
+        st.session_state["_version_classeur_principal"] = version_base("classeur_principal")
         if enregistres:
             st.session_state["file_bytes"] = enregistres[0]["contenu"]
             st.session_state["file_name"] = enregistres[0]["fichier"]

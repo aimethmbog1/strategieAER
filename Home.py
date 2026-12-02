@@ -4,6 +4,7 @@ from pathlib import Path
 import streamlit as st
 
 from utils.auth import ROLES_PAIE, auth_desactivee, require_login, role
+from utils.storage import nouvelle_visite
 from utils.ui import PAGE_ICON
 
 st.set_page_config(page_title="AER — Pilotage", page_icon=PAGE_ICON, layout="wide")
@@ -85,4 +86,14 @@ try:
     nav = st.navigation({k: v for k, v in MENU.items() if v}, expanded=True)
 except TypeError:  # versions sans le paramètre « expanded »
     nav = st.navigation({k: v for k, v in MENU.items() if v})
+
+# Cohérence : chaque changement de page ouvre une nouvelle « visite », et les registres sont alors comparés à la
+# base (utils/storage.py) : ce qu'un autre utilisateur ou un autre onglet a enregistré entre-temps est rechargé.
+_page = getattr(nav, "url_path", None) or getattr(nav, "title", "")
+if st.session_state.get("_page_courante") != _page:
+    st.session_state["_page_courante"] = _page
+    nouvelle_visite()
+if st.sidebar.button("🔄 Actualiser les données", key="_actualiser_donnees", width="stretch",
+                     help="Relit dans la base ce que d'autres utilisateurs ont enregistré depuis l'ouverture de la page."):
+    nouvelle_visite()
 nav.run()

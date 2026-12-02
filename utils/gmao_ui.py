@@ -10,7 +10,7 @@ import streamlit as st
 
 from . import gmao as g
 from .data import BLUE, GOLD, GREY, NAVY, RED
-from .storage import charger, mettre_a_jour
+from .storage import _charger_versionne, mettre_a_jour, registre_a_change, visite_courante
 from .ui import kpi_row, plotly_base_layout
 
 FICHIER_INTEGRE = Path(__file__).resolve().parent.parent / "data" / "gmao_journaux.xlsx"
@@ -36,8 +36,17 @@ def _fig(fig, legende_bas=False, **kw):
 def charger_tables() -> dict[str, pd.DataFrame]:
     """Tables GMAO de la base ; au premier usage, versement des journaux intégrés à l'application."""
     if "_gmao_tables" in st.session_state:
-        return st.session_state["_gmao_tables"]
-    t = {k: charger(r) for k, r in TABLES.items()}
+        # Revalidé une fois par visite de page : rechargé si un autre utilisateur (ou onglet) a enregistré.
+        if st.session_state.get("_gmao_vu") == visite_courante() or not any(
+                registre_a_change(r, st.session_state.get(f"_version_{r}")) for r in TABLES.values()):
+            st.session_state["_gmao_vu"] = visite_courante()
+            return st.session_state["_gmao_tables"]
+    st.session_state["_gmao_vu"] = visite_courante()
+    t = {}
+    for k, r in TABLES.items():
+        df, version, _ok = _charger_versionne(r)
+        t[k] = df
+        st.session_state[f"_version_{r}"] = version  # verrou optimiste pour les écritures suivantes
     if (t["defauts"] is None or t["defauts"].empty) and FICHIER_INTEGRE.exists():
         xls = pd.ExcelFile(FICHIER_INTEGRE)
         for k, r in TABLES.items():
