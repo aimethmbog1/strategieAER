@@ -13,10 +13,12 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from utils.data import GOLD, GREEN, GREY, NAVY, RED
-from utils.storage import charger_fichiers, enregistrer_fichiers, mettre_a_jour, session_ou_stockage
+from utils.data import GOLD, GREEN, NAVY, RED
+from utils.storage import (
+    charger_fichiers, enregistrer_fichiers, mettre_a_jour, registre_a_change, session_ou_stockage, version_base,
+)
 from utils.tableau_compteurs import (
-    COLONNES_PLAN_EDITABLES, NON_RATTACHE, STATUTS, STATUTS_ACTION, Filtres, fiche_antenne, filtrer_compteurs,
+    COLONNES_PLAN_EDITABLES, STATUTS, STATUTS_ACTION, Filtres, fiche_antenne, filtrer_compteurs,
     indicateurs, lire_classeur, lire_onglet_brut, par_antenne, par_localite, plan_avec_retard, priorites,
     region_x_phase, repartition, sensibilite, synthese_plan, top_localites,
 )
@@ -90,8 +92,9 @@ if depot is not None:
             st.error(f"Classeur refusé : {exc}")
             contenu = None
 if contenu is None:
-    if "_tdbc_base" not in st.session_state:
+    if "_tdbc_base" not in st.session_state or registre_a_change(CLE_CLASSEUR, st.session_state.get("_tdbc_version")):
         st.session_state["_tdbc_base"] = charger_fichiers(CLE_CLASSEUR) or []
+        st.session_state["_tdbc_version"] = version_base(CLE_CLASSEUR)
     if st.session_state["_tdbc_base"]:
         f0 = st.session_state["_tdbc_base"][-1]
         contenu, source = f0["contenu"], f"base de données : {f0['fichier']}"

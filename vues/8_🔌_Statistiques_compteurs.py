@@ -5,7 +5,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
-from utils.storage import charger_fichiers, enregistrer_fichiers
+from utils.storage import charger_fichiers, enregistrer_fichiers, registre_a_change, version_base
 from utils.parametres import memoriser, valeur
 from utils.ui import inject_base_style, BarreChargement  # thème de l'application + contrôle d'accès
 from utils.theme_compteurs import (
@@ -113,8 +113,11 @@ class _Lot:
 
 
 # Lots enregistrés dans la base (une lecture par session, puis tenus à jour en mémoire)
-if "_cpt_lots" not in st.session_state:
+if "_cpt_lots" not in st.session_state or registre_a_change("compteurs_lots", st.session_state.get("_cpt_lots_version")):
+    # Relu si un autre utilisateur (ou onglet) a ajouté ou retiré des lots depuis la dernière lecture.
     st.session_state["_cpt_lots"] = {f["fichier"]: f["contenu"] for f in charger_fichiers("compteurs_lots")}
+    st.session_state["_cpt_lots_version"] = version_base("compteurs_lots")
+    st.session_state.pop("_cpt_signature", None)
 lots = st.session_state["_cpt_lots"]
 nouveaux = [uf for uf in (depots or []) if lots.get(uf.name) is None or len(lots[uf.name]) != uf.size]
 if nouveaux:
@@ -122,6 +125,7 @@ if nouveaux:
         lots[uf.name] = uf.getvalue()
     if enregistrer_fichiers("compteurs_lots", [{"fichier": k, "contenu": v} for k, v in sorted(lots.items())],
                             f"{len(nouveaux)} lot(s) ajouté(s) ou remplacé(s) : " + ", ".join(u.name for u in nouveaux)):
+        st.session_state["_cpt_lots_version"] = version_base("compteurs_lots")
         st.toast(f"{len(nouveaux)} fichier(s) enregistré(s) dans la base de données", icon="💾")
     else:
         st.sidebar.warning("Fichiers lus pour cette session, mais non enregistrés dans la base "
@@ -135,6 +139,7 @@ if lots:
                 lots.pop(k, None)
             enregistrer_fichiers("compteurs_lots", [{"fichier": k, "contenu": v} for k, v in sorted(lots.items())],
                                  "lots retirés : " + ", ".join(a_retirer))
+            st.session_state["_cpt_lots_version"] = version_base("compteurs_lots")
             st.session_state.pop("_cpt_signature", None)
             st.session_state["_cpt_up_n"] = st.session_state.get("_cpt_up_n", 0) + 1  # vide la zone de dépôt
             st.rerun()
