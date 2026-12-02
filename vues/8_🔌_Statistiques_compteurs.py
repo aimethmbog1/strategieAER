@@ -25,12 +25,13 @@ from utils.compteurs import (
     SEUIL_SATURATION_AVERTISSEMENT, cache_dataframe, lire_fichier_compteurs,
 )
 
-st.set_page_config(page_title=APP_TITLE, page_icon=PAGE_ICON, layout="wide")
+TITRE_PAGE = "Statistiques des compteurs enregistrés au Data Center"
+st.set_page_config(page_title=f"{TITRE_PAGE} — AER", page_icon=PAGE_ICON, layout="wide")
 inject_base_style()
 inject_component_style()
 
-st.title("🔌 Statistiques des compteurs")
-st.caption("Compteurs (abonnés) installés — répartition par localité et par période d'installation, à partir "
+st.title(f"🔌 {TITRE_PAGE}")
+st.caption("Compteurs (abonnés) enregistrés au Data Center — répartition par localité et par période d'installation, à partir "
            "des exports du système de gestion des compteurs prépayés « Holley ».")
 
 with st.expander("ℹ️ Ce que cette page représente exactement — à lire avant de l'utiliser", expanded=False):
@@ -76,7 +77,7 @@ NAV_SECTIONS = [
 LIBELLES_NAV = [f"{icone}  {libelle}" for _, icone, libelle in NAV_SECTIONS]
 CLE_PAR_LIBELLE = {f"{icone}  {libelle}": cle for cle, icone, libelle in NAV_SECTIONS}
 
-st.sidebar.markdown('<div class="aer-nav-brand">🔌 Statistiques compteurs</div>', unsafe_allow_html=True)
+st.sidebar.markdown('<div class="aer-nav-brand">🔌 Compteurs enregistrés au Data Center</div>', unsafe_allow_html=True)
 libelle_choisi = st.sidebar.radio(
     "Navigation", LIBELLES_NAV, label_visibility="collapsed", key="cpt_nav_radio",
 )
@@ -1213,7 +1214,7 @@ with st.expander("📄 Rapport de synthèse (PDF)"):
             })
 
             pdf_bytes = build_pdf_report(
-                "Statistiques des compteurs - AER",
+                "Statistiques des compteurs enregistres au Data Center - AER",
                 f"Rapport de synthese genere depuis l'application - {len(uploaded_files)} fichier(s) charge(s)",
                 date.today().strftime("%d/%m/%Y"),
                 [
