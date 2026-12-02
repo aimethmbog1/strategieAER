@@ -13,10 +13,10 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from utils.data import GOLD, GREEN, GREY, NAVY, RED
+from utils.data import GOLD, GREEN, NAVY, RED
 from utils.storage import charger_fichiers, enregistrer_fichiers, mettre_a_jour, session_ou_stockage
 from utils.tableau_compteurs import (
-    COLONNES_PLAN_EDITABLES, NON_RATTACHE, STATUTS, STATUTS_ACTION, Filtres, fiche_antenne, filtrer_compteurs,
+    COLONNES_PLAN_EDITABLES, STATUTS, STATUTS_ACTION, Filtres, fiche_antenne, filtrer_compteurs,
     indicateurs, lire_classeur, lire_onglet_brut, par_antenne, par_localite, plan_avec_retard, priorites,
     region_x_phase, repartition, sensibilite, synthese_plan, top_localites,
 )
@@ -162,20 +162,139 @@ if suivi is not None and not suivi.empty and not plan.empty:
                 plan[c] = v.where(plan["ID"].isin(s.index), plan[c]).fillna("")
 plan = plan_avec_retard(plan, date.today()) if not plan.empty else plan
 
-kpi_row([
-    ("Compteurs retenus", _n(ind["Compteurs retenus"]), None),
-    ("Rattachés de façon sûre", _n(ind["Rattachés de façon sûre"]), _p(ind["Part rattachée de façon sûre"])),
-    ("Proposés (à valider)", _n(ind["Proposés (à valider)"]), None),
-    ("Non rattachés", _n(ind["Non rattachés"]), None),
-    ("Préfixe incohérent", _n(ind["Préfixe incohérent"]), None),
-])
-kpi_row([
-    ("Localités équipées", f"{ind['Localités équipées']} / {ind['Localités retenues']}", None),
-    ("Localités sans compteur", _n(ind["Localités sans compteur"]), None),
-    ("Puissance retenue (kWc)", _n(ind["Puissance des localités retenues (kWc)"]), None),
-    (f"Compteurs prévus (÷ {_dec(ratio)} kW)", _n(ind["Compteurs prévus"]), None),
-    ("Réalisation / prévu", _p(ind["Réalisation / prévu"]), None),
-])
+# ----------------------------------------------------------------------------- cartes cliquables → détail
+CARTES = [
+    ("retenus", "Compteurs retenus", _n(ind["Compteurs retenus"]), None),
+    ("rattaches", "Rattachés de façon sûre", _n(ind["Rattachés de façon sûre"]), _p(ind["Part rattachée de façon sûre"])),
+    ("proposes", "Proposés (à valider)", _n(ind["Proposés (à valider)"]), None),
+    ("non_rattaches", "Non rattachés", _n(ind["Non rattachés"]), None),
+    ("prefixe", "Préfixe incohérent", _n(ind["Préfixe incohérent"]), None),
+    ("equipees", "Localités équipées", f"{ind['Localités équipées']} / {ind['Localités retenues']}", None),
+    ("sans_compteur", "Localités sans compteur", _n(ind["Localités sans compteur"]), None),
+    ("puissance", "Puissance retenue (kWc)", _n(ind["Puissance des localités retenues (kWc)"]), None),
+    ("prevus", f"Compteurs prévus (÷ {_dec(ratio)} kW)", _n(ind["Compteurs prévus"]), None),
+    ("realisation", "Réalisation / prévu", _p(ind["Réalisation / prévu"]), None),
+]
+
+st.markdown("""<style>
+div[class*="st-key-kpic_"] button {min-height: 104px; height: 100%; align-items: flex-start; justify-content: flex-start;
+  text-align: left; padding: .7rem .9rem; border-radius: 12px; border: 1px solid rgba(20,40,80,.15);
+  background: var(--secondary-background-color); transition: transform .12s ease, box-shadow .12s ease;}
+div[class*="st-key-kpic_"] button:hover {transform: translateY(-2px); box-shadow: 0 6px 18px rgba(20,40,80,.12);
+  border-color: rgba(20,40,80,.35);}
+div[class*="st-key-kpic_"] button p {font-size: .82rem; line-height: 1.35; margin: 0; opacity: .85; text-align: left;}
+div[class*="st-key-kpic_"] button strong {display: block; font-size: 1.65rem; line-height: 1.25; opacity: 1; margin: .15rem 0;}
+</style>""", unsafe_allow_html=True)
+
+for ligne in (CARTES[:5], CARTES[5:]):
+    for col, (cle_k, titre, valeur, sous) in zip(st.columns(len(ligne)), ligne):
+        with col, st.container(key=f"kpic_{cle_k}"):
+            libelle = f"{titre}  \n**{valeur}**  \n" + (f"{sous} · " if sous else "") + "🔎 voir le détail"
+            if st.button(libelle, key=f"kpib_{cle_k}", width="stretch", help="Cliquer pour voir le détail"):
+                st.session_state["tdbc_detail"] = cle_k
+
+
+def _liste(df: pd.DataFrame, nom: str, cols: list[str] | None = None, hauteur: int = 320):
+    vue = df[[c for c in cols if c in df.columns]] if cols else df
+    st.caption(f"{_n(len(vue))} ligne(s).")
+    st.dataframe(vue, width="stretch", hide_index=True, height=hauteur)
+    st.download_button("⬇️ Exporter (CSV)", _csv(vue), f"{nom}.csv", "text/csv", key=f"tdbc_dl_det_{nom}")
+
+
+def _barres(df: pd.DataFrame, x: str, y: str, couleur=NAVY, hauteur: int | None = None):
+    df = df.sort_values(y)
+    fig = px.bar(df, x=y, y=x, orientation="h", text=y, color_discrete_sequence=[couleur])
+    fig.update_traces(texttemplate="%{text:,.0f}", textposition="outside")
+    st.plotly_chart(_fig(fig, height=hauteur or max(220, 30 * len(df) + 60), legend=False), width="stretch")
+
+
+def _repartition_par(df: pd.DataFrame, col: str, couleur=NAVY):
+    r = df[col].replace("", "(non renseigné)").value_counts().rename("Compteurs").rename_axis(col).reset_index()
+    _barres(r, col, "Compteurs", couleur)
+
+
+COLS_CPT = ["N° compteur", "N° client", "Nom du client", "Adresse saisie", "Localité", "Région", "Antenne", "Phase",
+            "Statut détaillé", "Règle appliquée", "Type client"]
+
+
+@st.dialog("🔎 Détail de la statistique", width="large")
+def _detail(cle_k: str):
+    titre, valeur = next((t, v) for k, t, v, _ in CARTES if k == cle_k)
+    st.subheader(f"{titre} : {valeur}")
+    if filtre_actif:
+        st.caption("Selon les filtres actifs de la barre latérale.")
+    eq = pl[pl["Dans le filtre"] == 1]
+
+    if cle_k == "retenus":
+        st.markdown("**Par statut détaillé de rattachement**")
+        _repartition_par(sel, "Statut détaillé")
+        st.markdown("**Par région**")
+        _repartition_par(sel, "Région", GOLD)
+        _liste(sel, "compteurs_retenus", COLS_CPT)
+    elif cle_k == "rattaches":
+        d = sel[sel["Statut"] == "Rattaché"]
+        st.markdown("**Comment ces compteurs ont été rattachés à leur centrale**")
+        _repartition_par(d, "Règle appliquée", GREEN)
+        _liste(d, "compteurs_rattaches", COLS_CPT)
+    elif cle_k == "proposes":
+        d = sel[sel["Statut"] == "Proposé (à valider)"]
+        st.info("Rattachement proposé mais non certain : à confirmer dans l'onglet « 📮 Adresses à valider ».")
+        _repartition_par(d, "Statut détaillé", GOLD)
+        _liste(d, "compteurs_proposes", ["N° compteur", "Nom du client", "Adresse saisie", "Adresse corrigée (site)",
+                                         "Région", "Antenne", "Statut détaillé"])
+    elif cle_k == "non_rattaches":
+        d = sel[sel["Statut"] == "Non rattaché"]
+        st.markdown("**Motif**")
+        _repartition_par(d, "Statut détaillé", RED)
+        st.markdown("**Adresses saisies les plus fréquentes** (à corriger dans Holley ou à valider)")
+        top = (d["Adresse saisie"].fillna("").astype(str).str.strip()
+               .replace({"": "(vide)", "nan": "(vide)", "None": "(vide)"}).value_counts().head(20)
+               .rename("Compteurs").rename_axis("Adresse saisie").reset_index())
+        st.dataframe(top, width="stretch", hide_index=True, height=260)
+        _liste(d, "compteurs_non_rattaches", COLS_CPT)
+    elif cle_k == "prefixe":
+        d = sel[sel["Préfixe cohérent"] == "Non"]
+        st.info("Le préfixe du numéro de compteur (251 → Phase 1, 241 → Phase 2, 5 → Phase 3) ne correspond pas à la "
+                "phase de la centrale de rattachement : erreur d'adresse, compteur déplacé ou stock d'une autre phase.")
+        par_loc = (d.groupby(["Localité", "Phase", "Phase selon préfixe"]).size().rename("Compteurs").reset_index()
+                   .sort_values("Compteurs", ascending=False))
+        st.markdown("**Par localité**")
+        st.dataframe(par_loc, width="stretch", hide_index=True, height=260)
+        _liste(d, "compteurs_prefixe_incoherent", ["N° compteur", "Nom du client", "Adresse saisie", "Localité",
+                                                   "Phase", "Phase selon préfixe", "Antenne"])
+    elif cle_k in ("equipees", "sans_compteur"):
+        d = eq[eq["Compteurs (filtre)"] > 0] if cle_k == "equipees" else eq[eq["Compteurs (filtre)"] == 0]
+        st.markdown("**Par antenne**")
+        _barres(d.groupby("Antenne").size().rename("Localités").reset_index(), "Antenne", "Localités",
+                GREEN if cle_k == "equipees" else RED)
+        cols = ["Site", "Phase", "Région", "Antenne", "Département", "kWc", "Compteurs (filtre)", "Compteurs prévus"]
+        _liste(d.sort_values("Compteurs (filtre)", ascending=cle_k != "equipees"), f"localites_{cle_k}", cols)
+    elif cle_k == "puissance":
+        st.markdown("**Puissance installée par région (kWc)**")
+        _barres(eq.groupby("Région")["kWc"].sum().reset_index(), "Région", "kWc", GOLD)
+        _liste(eq.sort_values("kWc", ascending=False), "puissance_localites",
+               ["Site", "Phase", "Région", "Antenne", "kWc", "Compteurs (filtre)"])
+    elif cle_k == "prevus":
+        st.info(f"Compteurs prévus = puissance de la centrale ÷ {_dec(ratio)} kW par compteur, arrondi. Hypothèse non "
+                "validée techniquement : voir l'onglet « 🧮 Hypothèses ».")
+        _liste(priorites(pl, None), "compteurs_prevus_par_localite", hauteur=380)
+    elif cle_k == "realisation":
+        st.warning("Taux fondé sur une hypothèse de dimensionnement non validée : ne pas le présenter comme une "
+                   "performance officielle.")
+        g = (eq.groupby("Antenne")[["Compteurs (filtre)", "Compteurs prévus"]].sum().reset_index())
+        g["Réalisation"] = g["Compteurs (filtre)"] / g["Compteurs prévus"].where(g["Compteurs prévus"] > 0)
+        g = g.sort_values("Réalisation")
+        fig = px.bar(g, x="Réalisation", y="Antenne", orientation="h", text="Réalisation",
+                     color_discrete_sequence=[NAVY])
+        fig.update_traces(texttemplate="%{text:.0%}", textposition="outside")
+        fig.update_xaxes(tickformat=".0%")
+        st.plotly_chart(_fig(fig, height=60 + 32 * len(g), legend=False), width="stretch")
+        st.dataframe(g, width="stretch", hide_index=True, column_config={"Réalisation": COL_PCT})
+
+
+if st.session_state.get("tdbc_detail"):
+    _detail(st.session_state.pop("tdbc_detail"))
+
 st.caption(f"{'Filtres actifs. ' if filtre_actif else ''}Compteurs par localité équipée : "
            f"{_dec(ind['Compteurs par localité équipée'], 1)} — compteurs par kWc : {_dec(ind['Compteurs par kWc'])}. "
            "Le taux de réalisation repose sur une hypothèse de dimensionnement non validée : ne pas le présenter "
