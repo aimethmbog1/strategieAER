@@ -45,9 +45,66 @@ def _pct(x) -> str | None:
     return None if x is None or pd.isna(x) else f"{x:+.1f} %".replace(".", ",")
 
 
+# ----------------------------------------------------------------------------- saisie manuelle
+CLE_JOURNAL = "recharges_datacenter_journal"
+COLONNES_JOURNAL = ["horodatage", "mois", "operation", "champ", "ancienne_valeur", "nouvelle_valeur", "commentaire"]
+
+
+def _periodes(reg: pd.DataFrame) -> pd.Series:
+    """Mois (Period M) de chaque ligne du registre, quel que soit le format de stockage."""
+    if "mois" in reg.columns:
+        return pd.to_datetime(reg["mois"], errors="coerce").dt.to_period("M")
+    if {"annee", "mois_num"} <= set(reg.columns):
+        return pd.to_datetime(pd.DataFrame({"year": reg["annee"].astype(int), "month": reg["mois_num"].astype(int),
+                                            "day": 1})).dt.to_period("M")
+    raise KeyError("Le registre n'a ni colonne « mois » ni colonnes « annee »/« mois_num ».")
+
+
+def _libelle(p: pd.Period) -> str:
+    return f"{MOIS_LONGS[p.month - 1].capitalize()} {p.year}"
+
+
+def appliquer_saisie(reg: pd.DataFrame, periode: pd.Period, valeurs: dict) -> tuple[pd.DataFrame, list[tuple]]:
+    """Met à jour (ou ajoute) le mois `periode` ; renvoie le registre trié et la liste des changements.
+
+    Seules les colonnes de COLONNES_BASE sont écrites ; une valeur None laisse le champ inchangé.
+    """
+    reg = reg.copy()
+    for c in COLONNES_BASE:
+        if c not in reg.columns:
+            reg[c] = float("nan")
+    if "mois" in reg.columns:
+        reg["mois"] = pd.to_datetime(reg["mois"], errors="coerce")
+    masque = _periodes(reg) == periode
+    changements: list[tuple] = []
+    if masque.any():
+        i = masque[masque].index[0]
+        for champ, val in valeurs.items():
+            if val is None or champ not in COLONNES_BASE:
+                continue
+            ancien = reg.at[i, champ]
+            if pd.isna(ancien) or float(ancien) != float(val):
+                reg.at[i, champ] = val
+                changements.append(("modification", champ, None if pd.isna(ancien) else float(ancien), val))
+    else:
+        ligne = {c: float("nan") for c in reg.columns}
+        ligne.update({"mois": periode.to_timestamp(), "annee": periode.year, "mois_num": periode.month,
+                      "libelle": f"{MOIS_FR[periode.month - 1]}-{periode.year}"})
+        for champ, val in valeurs.items():
+            if val is not None and champ in COLONNES_BASE:
+                ligne[champ] = val
+                changements.append(("ajout", champ, None, val))
+        ligne = {c: v for c, v in ligne.items() if c in reg.columns}
+        reg = pd.concat([reg, pd.DataFrame([ligne])], ignore_index=True)
+    reg = reg.assign(_p=_periodes(reg).values).sort_values("_p").drop(columns="_p").reset_index(drop=True)
+    return reg, changements
+
+
 st.title("🔋 Recharges Data Center")
 st.caption("Recettes des recharges prépayées des abonnés enregistrées par le Data Center (Meter Data System), "
            "consolidées par mois depuis 2021 à partir du classeur « Suivi des recharges ».")
+if msg := st.session_state.pop("_recharges_saisie_ok", None):
+    st.success(msg)
 
 # ----------------------------------------------------------------------------- données
 registre = session_ou_stockage("recharges_datacenter", lambda: pd.DataFrame(columns=COLONNES_BASE))
@@ -135,7 +192,7 @@ if not alertes.empty:
     st.warning(f"⚠️ {len(alertes)} point(s) à vérifier dans le classeur source — voir l'onglet « Qualité des données ».")
 
 onglets = st.tabs(["📈 Évolution mensuelle", "📊 Comparaison annuelle", "👥 Clients et consommation",
-                   "🔍 Qualité des données", "📋 Données"])
+                   "🔍 Qualité des données", "📋 Données", "✏️ Saisie / mise à jour"])
 
 # ----------------------------------------------------------------------------- 1. évolution
 with onglets[0]:
@@ -255,5 +312,112 @@ with onglets[4]:
                                 "Prix moyen (FCFA/kWh)": st.column_config.NumberColumn(format="%.1f")})
     st.download_button("⬇️ Exporter en CSV", table.to_csv(index=False, sep=";").encode("utf-8-sig"),
                        "recharges_datacenter.csv", "text/csv")
+
+# ----------------------------------------------------------------------------- 6. saisie
+with onglets[5]:
+    section_title("Mettre à jour la recette d'un mois ou ajouter un nouveau mois")
+    st.caption("La recette est le montant des recharges enregistrées par le Data Center pour le mois. "
+               "Clients et énergie sont facultatifs : laissés vides, ils restent inchangés (ou vides pour un "
+               "nouveau mois, ce qui sera signalé dans « Qualité des données »).")
+
+    periodes_existantes = sorted(set(_periodes(registre).dropna()), reverse=True)
+    mode = st.radio("Opération", ["Ajouter un nouveau mois", "Corriger un mois existant"], horizontal=True,
+                    key="saisie_mode")
+
+    if mode == "Corriger un mois existant":
+        periode = st.selectbox("Mois à corriger", periodes_existantes, format_func=_libelle, key="saisie_mois_exist")
+    else:
+        dernier = periodes_existantes[0] if periodes_existantes else mois_courant - 1
+        propose = min(dernier + 1, mois_courant)
+        c1, c2 = st.columns(2)
+        an = c1.number_input("Année", min_value=2021, max_value=mois_courant.year, value=propose.year, step=1,
+                             key="saisie_annee")
+        mo = c2.selectbox("Mois", list(range(1, 13)), index=propose.month - 1,
+                          format_func=lambda m: MOIS_LONGS[m - 1].capitalize(), key="saisie_mois_num")
+        periode = pd.Period(year=int(an), month=int(mo), freq="M")
+
+    existe = periode in periodes_existantes
+    actuel = {}
+    if existe:
+        ligne = registre.loc[(_periodes(registre) == periode).values].iloc[0]
+        actuel = {c: (None if pd.isna(ligne.get(c)) else ligne.get(c)) for c in ("recettes", "clients", "energie_kwh")}
+
+    bloquant = None
+    if periode > mois_courant:
+        bloquant = f"{_libelle(periode)} est dans le futur : saisie impossible."
+    elif mode == "Ajouter un nouveau mois" and existe:
+        bloquant = (f"{_libelle(periode)} existe déjà (recette : {_fcfa(actuel.get('recettes'))}). "
+                    "Choisis « Corriger un mois existant » pour le modifier.")
+
+    if bloquant:
+        st.error(bloquant)
+    else:
+        k = str(periode)  # clés par mois : les valeurs par défaut se rafraîchissent quand on change de mois
+        c1, c2, c3 = st.columns(3)
+        recettes = c1.number_input("Recette du mois (FCFA)", min_value=0, step=1, format="%d",
+                                   value=int(actuel["recettes"]) if actuel.get("recettes") is not None else None,
+                                   key=f"saisie_rec_{k}")
+        clients = c2.number_input("Clients (moyenne) — facultatif", min_value=0, step=1, format="%d",
+                                  value=int(actuel["clients"]) if actuel.get("clients") is not None else None,
+                                  key=f"saisie_cli_{k}")
+        energie = c3.number_input("Énergie vendue (kWh) — facultatif", min_value=0.0, step=1.0, format="%.0f",
+                                  value=float(actuel["energie_kwh"]) if actuel.get("energie_kwh") is not None else None,
+                                  key=f"saisie_kwh_{k}")
+        commentaire = st.text_input("Commentaire / référence (facultatif)",
+                                    placeholder="ex. relevé Data Center du 01/12/2026", key=f"saisie_com_{k}")
+
+        # Contrôle de vraisemblance : comparaison à la médiane des 12 derniers mois complets (hors mois saisi).
+        ref = mois_complets(d_tout, aujourd_hui)
+        ref = ref[ref["mois"].dt.to_period("M") != periode].tail(12)["recettes"].median()
+        if recettes is not None and pd.notna(ref) and ref > 0 and not (0.5 <= recettes / ref <= 1.5):
+            st.warning(f"Montant inhabituel : {_fcfa(recettes)} contre une médiane de {_fcfa(ref)} sur les "
+                       f"12 derniers mois complets ({recettes / ref - 1:+.0%}). Vérifie la saisie.")
+
+        confirme = True
+        if existe and recettes is not None and actuel.get("recettes") is not None \
+                and float(recettes) != float(actuel["recettes"]):
+            confirme = st.checkbox(f"Je confirme le remplacement de {_fcfa(actuel['recettes'])} par "
+                                   f"{_fcfa(recettes)} pour {_libelle(periode)}.", key=f"saisie_ok_{k}")
+
+        if st.button("💾 Enregistrer", type="primary", disabled=recettes is None or not confirme,
+                     key=f"saisie_btn_{k}"):
+            nouveau, changements = appliquer_saisie(
+                registre, periode, {"recettes": int(recettes),
+                                    "clients": None if clients is None else int(clients),
+                                    "energie_kwh": None if energie is None else float(energie)})
+            if not changements:
+                st.info("Aucune modification : les valeurs saisies sont identiques aux valeurs enregistrées.")
+            else:
+                durable = mettre_a_jour("recharges_datacenter", nouveau[COLONNES_BASE],
+                                        f"saisie manuelle : {_libelle(periode)}")
+                st.session_state["recharges_datacenter"] = nouveau[COLONNES_BASE]
+                # Journal des saisies (traçabilité)
+                horo = pd.Timestamp.now(tz="Africa/Douala").strftime("%d/%m/%Y %H:%M")
+                journal = session_ou_stockage(CLE_JOURNAL, lambda: pd.DataFrame(columns=COLONNES_JOURNAL))
+                ajout = pd.DataFrame([[horo, _libelle(periode), op, champ, a, n, commentaire]
+                                      for op, champ, a, n in changements], columns=COLONNES_JOURNAL)
+                journal = ajout if journal is None or journal.empty else pd.concat([journal, ajout], ignore_index=True)
+                try:
+                    mettre_a_jour(CLE_JOURNAL, journal, f"journal : {_libelle(periode)}")
+                except Exception:  # noqa: BLE001 — le journal ne doit jamais bloquer la saisie
+                    pass
+                st.session_state[CLE_JOURNAL] = journal
+                st.session_state["_recharges_source"] = ("base de données (avec saisies manuelles)" if durable
+                                                         else "saisies manuelles NON conservées (pas de base)")
+                st.session_state["_recharges_saisie_ok"] = (
+                    f"{_libelle(periode)} enregistré : recette {_fcfa(recettes)}."
+                    + ("" if durable else " ⚠️ Stockage durable indisponible : la saisie sera perdue au "
+                                          "redémarrage de l'application."))
+                st.rerun()
+
+    st.info("ℹ️ Déposer à nouveau un classeur « Suivi_Recharges_DataCenter.xlsx » remplace l'ensemble des données, "
+            "saisies manuelles comprises : reporte d'abord ces saisies dans le classeur.")
+
+    journal = st.session_state.get(CLE_JOURNAL)
+    if journal is None:
+        journal = session_ou_stockage(CLE_JOURNAL, lambda: pd.DataFrame(columns=COLONNES_JOURNAL))
+    if journal is not None and not journal.empty:
+        section_title("Journal des saisies manuelles")
+        st.dataframe(journal.iloc[::-1], width="stretch", hide_index=True)
 
 render_sidebar_footer(data.generated_on if data else "")
