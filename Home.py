@@ -57,7 +57,8 @@ MENU = {
         P("18_", "Recettes et abonnés", "💵"),
         P("25_", "Clients institutionnels", "🏢"),
         P("21_", "Recharges Data Center", "🔋"),
-        P("8_", "Statistiques compteurs", "🔌"),
+        P("8_", "Statistiques des compteurs enregistrés au Data Center", "🔌"),
+        P("27_", "Tableau de bord des compteurs (rattachement aux centrales)", "📟"),
     ],
     "Projets et financements": [
         P("9_", "Suivi de projets", "📌"),
