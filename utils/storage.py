@@ -86,6 +86,8 @@ REGISTRES = {
     "fs_onduleurs": "FusionSolar — dernier relevé des onduleurs",
     "fs_collectes": "FusionSolar — journal des collectes",
     "fs_correspondance": "FusionSolar — correspondance avec les sites AER",
+    "pv_perf_archives": "Analyse de performance — exports SmartLogger déposés",
+    "pv_perf_sites": "Analyse de performance — paramètres des centrales analysées",
 }
 
 

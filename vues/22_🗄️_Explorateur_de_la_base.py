@@ -14,7 +14,7 @@ inject_base_style()
 require_role({"admin", "direction", "sdmse"}, "l'explorateur de la base")
 
 REGISTRES_PAIE = {"paie_registre", "recr_profils"}  # données nominatives de rémunération
-REGISTRES_FICHIERS = {"classeur_principal", "compteurs_lots"}  # contenu = fichiers déposés
+REGISTRES_FICHIERS = {"classeur_principal", "compteurs_lots", "pv_perf_archives"}  # contenu = fichiers déposés
 
 st.title("🗄️ Explorateur de la base")
 st.caption("Consultation, en lecture seule, de tout ce que l'application a enregistré dans la base de données : "

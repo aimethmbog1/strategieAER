@@ -43,6 +43,16 @@ MENU = {
         P("17_", "Supervision des centrales", "📡"),
         P("24_", "FusionSolar en ligne", "☀️"),
     ],
+    "Analyse de performance des centrales": [
+        P("40_", "Import et qualité des données", "🧪"),
+        P("41_", "Synthèse et diagnostic", "🩺"),
+        P("42_", "Production PV", "🌞"),
+        P("43_", "Stockage et conversion", "🔋"),
+        P("44_", "Bilan énergétique et consommation", "⚖️"),
+        P("45_", "Alarmes et exploitation", "🚨"),
+        P("46_", "Explorateur de données", "🔎"),
+        P("47_", "Rapport et exports", "📑"),
+    ],
     "Data Center FM800": [
         P("30_", "Tableau de bord Data Center", "🖥️"),
         P("31_", "Registre des actifs", "🗄️"),

@@ -1,0 +1,230 @@
+"""Tests du module « Analyse de performance des centrales » (exports SmartLogger HistoryData).
+
+Les données sont SYNTHÉTIQUES (aucun export réel dans le dépôt public) mais respectent le format et la physique d'un
+site isolé Huawei : PV → bus AC ← PCS ↔ batterie, avec arrêt du PV quand la batterie est pleine.
+Lancer : pytest -q tests/test_pv_perf.py
+"""
+import io
+import sys
+import zipfile
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+RACINE = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(RACINE))
+
+from utils import pv_perf as P  # noqa: E402
+
+PERTE_FIXE = 0.4      # kW consommés en permanence par le stockage (côté DC)
+ETA_CH = 0.94         # rendement du PCS à la charge
+CAPA = 60.0           # kWh utiles de la batterie synthétique
+
+
+def _profil(jours: int = 60, debut: str = "2026-01-01", trou=("2026-01-20 00:00", "2026-01-21 12:00")) -> pd.DataFrame:
+    idx = pd.date_range(debut, periods=jours * 24, freq="h")
+    soleil = P.ciel_clair_kwh_par_kwc(idx, 2.9, 11.15, 1.0) * 54 * 0.8 * 0.6
+    conso = 1.0 + 1.5 * ((idx.hour >= 18) & (idx.hour <= 22)) + 0.01 * np.arange(len(idx)) / 24
+    soc, rows = 20.0, []
+    for t, pv_pot, c in zip(idx, soleil, conso):
+        surplus = pv_pot - c
+        if surplus > 0 and soc < CAPA - 1:
+            ch_ac = min(surplus, (CAPA - soc) / ETA_CH, 20.0)
+            pv, pin, pout = c + ch_ac, ch_ac, 0.0
+            ess_ch, ess_dis = ch_ac * ETA_CH, PERTE_FIXE
+        else:  # batterie pleine ou nuit : le PV s'arrête, la batterie alimente
+            pv, pin, pout = 0.0, 0.0, c
+            ess_ch, ess_dis = 0.0, c + PERTE_FIXE
+        soc = min(CAPA, max(0.0, soc + ess_ch - ess_dis))
+        rows.append((t, round(pv, 2), round(pin, 2), round(pout, 2), round(ess_ch, 2), round(ess_dis, 2)))
+    H = pd.DataFrame(rows, columns=["t", "pv", "pcs_in", "pcs_out", "ess_ch", "ess_dis"]).set_index("t")
+    if trou:
+        H = H[(H.index < trou[0]) | (H.index >= trou[1])]
+    return H
+
+
+def _csv_long(H: pd.DataFrame, gran: str) -> str:
+    sig = [("Inverter(COM1-1)", "Rendement Énergie", "pv"), ("Inverter(COM1-1)", "Alimentation fournie par le réseau", None),
+           ("PCS(Net.8.129)", "Rendement Énergie", "pcs_out"), ("PCS(Net.8.129)", "Alimentation fournie par le réseau", "pcs_in"),
+           ("ESS(Net.8.128)/CMU", "Énergie chargée", "ess_ch"), ("ESS(Net.8.128)/CMU", "Énergie déchargée", "ess_dis"),
+           ("ESS(Net.8.128)/ESU-1", "Énergie chargée", "ess_ch"), ("ESS(Net.8.128)/ESU-1", "Énergie déchargée", "ess_dis")]
+    X = H if gran == "1 H" else H.resample({"1 Jour": "D", "1 Mois": "MS"}[gran]).sum()
+    X = X.assign(sl_yield=X["pv"] + X["pcs_out"], sl_grid=X["pcs_in"])
+    sig += [("SmartLogger", "Rendement Énergie", "sl_yield"), ("SmartLogger", "Alimentation fournie par le réseau", "sl_grid")]
+    lignes, n = ["﻿N°,Appareil,Période statistique,Heure début statistique,Nom du signal,Valeur,Unité,"], 0
+    for t, r in X.iterrows():
+        for app, nom, col in sig:
+            n += 1
+            v = 0.0 if col is None else r[col]
+            lignes.append(f"{n}, {app}, {gran}, {t:%Y-%m-%d %H:%M:%S}, {nom}, {v:.2f}, kWh")
+        if gran == "1 H" and t.hour == 3:  # doublon « Aucune donnée » comme le vrai SmartLogger
+            n += 1
+            lignes.append(f"{n}, SmartLogger, 1 H, {t:%Y-%m-%d %H:%M:%S}, Rendement Énergie, Aucune donnée, kWh")
+    return "\n".join(lignes)
+
+
+def _alarmes() -> str:
+    l = ["﻿N°,Gravité,Appareil,Nom d'alarme,ID alarme,Date déb. alarme,Heure de fin,ID motif,Armoire,"]
+    for i, d in enumerate(pd.date_range("2026-01-02", periods=30, freq="D")):
+        l.append(f"{i + 1}, Majeur, ESS(Net.8.128)/CMU, Défaillance de l'évacuation d'air, 3849, {d:%Y-%m-%d} 02:10:20, {d:%Y-%m-%d} 02:11:20, 1, --")
+    l.append("99, Majeur, Inverter(COM1-1), Coupure de courant du réseau, 2032, 2026-01-15 15:15:21, , 1, --")
+    return "\n".join(l)
+
+
+@pytest.fixture(scope="module")
+def archive() -> bytes:
+    H = _profil()
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("perfmg_hour.csv", _csv_long(H, "1 H"))
+        z.writestr("perfmg_day.csv", _csv_long(H, "1 Jour"))
+        z.writestr("perfmg_month.csv", _csv_long(H, "1 Mois"))
+        z.writestr("alarmg_major.csv", _alarmes())
+        z.writestr("alarmg_warning.csv", "﻿N°,Gravité,Appareil,Nom d'alarme,ID alarme,Date déb. alarme,Heure de fin,ID motif,Armoire,")
+        z.writestr("grid_adjust_run_log.csv", "﻿N°,Heure,Type de planification,Mode de planification,Source déclenchement,Contenu,\n"
+                   + "\n".join(f"{i}, 2026-01-10 0{i}:00:00, , ,  , System Reboot" for i in range(1, 5)))
+        z.writestr("usrmg_user_log.csv", "﻿N°,Nom d'utilisateur,Heure fonct.,Source opération,Paramètres,\n"
+                   '1,"\tinstaller", 2026-01-10 09:00:00, WEB,"\tInverter(COM1-1):Power off"\n'
+                   '2,"\tinstaller", 2026-01-10 09:05:00, WEB,"\tLogin IP: 192.0.2.1"')
+        bb = io.BytesIO()
+        with zipfile.ZipFile(bb, "w") as z2:
+            z2.writestr("Xdr_6T0000000001_20260110020855", b"\x00\x01")
+        z.writestr("BlackBox_TEST_20260301000000.zip", bb.getvalue())
+    return buf.getvalue()
+
+
+@pytest.fixture(scope="module")
+def exp(archive):
+    return P.charger_archive(archive, "test.zip")
+
+
+SITE = P.Site(nom="Test", pc_kwc=54, pac_kw=50, lat=2.9, lon=11.15, batterie_kwh=CAPA)
+
+
+def test_lecture(exp):
+    assert {"pv", "pcs_in", "pcs_out", "ess_ch", "ess_dis", "sl_yield", "sl_grid", "conso"} <= set(exp.H.columns)
+    assert exp.stats_lecture["heure"]["doublons"] > 0 and exp.stats_lecture["heure"]["doublons_divergents"] == 0
+    assert len(exp.alarmes) == 31 and int(exp.alarmes["en_cours"].sum()) == 1
+    assert exp.journal["categorie"].tolist() == ["Mise hors tension", "Connexion / session"]
+    assert exp.boite_noire["numero_serie"].iloc[0] == "6T0000000001"
+    # l'ESU (mêmes énergies que la CMU) n'est pas ajouté : pas de double compte
+    assert exp.H["ess_ch"].sum() == pytest.approx(_profil()["ess_ch"].sum(), abs=0.05)
+
+
+def test_grille_et_trous(exp):
+    q = P.qualite(exp.H)
+    assert q["heures_attendues"] == 60 * 24
+    assert q["heures_presentes"] == 60 * 24 - 36
+    assert q["trous"].iloc[0]["duree_h"] == 36
+
+
+def test_bilans_physiques(exp):
+    cb = P.controles_bilan(exp.H).set_index("contrôle")
+    assert cb.loc["SmartLogger Rendement = PV + sortie PCS", "verdict"] == "conforme"
+    assert cb.loc["SmartLogger « réseau » = entrée PCS", "verdict"] == "conforme"
+    assert cb.loc["Consommation calculée ≥ 0", "verdict"] == "conforme"
+    ca = P.coherence_agregats(exp)
+    assert (ca["taux"] == 1).all()
+
+
+def test_moyennes_sur_jours_complets(exp):
+    k = P.indicateurs(exp.H, SITE)
+    D = P.journalier(exp.H)
+    assert k["jours_complets"] == int(D["complet"].sum()) == 58     # 2 jours amputés par le trou de 36 h
+    assert k["pv_jour"] == pytest.approx(D.loc[D["complet"], "pv"].mean())
+    # une fenêtre de 24 h à cheval sur deux dates n'est jamais divisée par 2
+    H24 = exp.H.loc["2026-01-05 12:00":"2026-01-06 11:00"]
+    assert P.indicateurs(H24, SITE)["pv_total"] == pytest.approx(H24["pv"].sum())
+    assert k["productible"] == pytest.approx(k["pv_jour"] / 54)
+
+
+def test_consommation_reconstituee(exp):
+    H = exp.H.dropna(subset=["pv"])
+    ref = _profil().loc[H.index]
+    attendu = ref["pv"] + ref["pcs_out"] - ref["pcs_in"]
+    assert np.allclose(H["conso"], attendu.clip(lower=0), atol=0.02)
+
+
+def test_pertes_fixes_retrouvees(exp):
+    fx = P.ajuster_pertes_fixes(exp.H)
+    assert fx["perte_fixe_kw"] == pytest.approx(PERTE_FIXE, abs=0.03)
+    assert fx["r2"] > 0.95
+
+
+def test_bridage_detecte(exp):
+    X = P.classer_heures(exp.H, SITE)
+    arrets = X[X["classe"] == "arret_jour"]
+    assert len(arrets) > 50
+    assert ((arrets.index.hour >= 10) & (arrets.index.hour <= 16)).mean() > 0.8
+    assert X["non_valorise"].sum() > 0
+    assert X["non_valorise_bas"].sum() <= X["non_valorise"].sum() <= X["non_valorise_max"].sum() + 1e-6
+
+
+def test_ciel_clair_physique():
+    idx = pd.date_range("2026-03-21", periods=24, freq="h")
+    cs = P.ciel_clair_kwh_par_kwc(idx, 4.0, 11.5, 1.0)
+    assert cs[(idx.hour < 5) | (idx.hour > 19)].max() == 0
+    assert 5.5 < cs.sum() < 8.5                          # ciel clair équatorial : ~6,5–7,5 kWh/m²/j
+    assert 11 <= cs.idxmax().hour <= 12
+
+
+def test_alarmes_recurrentes(exp):
+    A = P.analyse_alarmes(exp.alarmes)
+    r = A["recurrence"].set_index("nom")
+    assert bool(r.loc["Défaillance de l'évacuation d'air", "recurrent"])
+    assert r.loc["Défaillance de l'évacuation d'air", "heure_modale"].startswith("02")
+
+
+def test_ruptures_et_anomalies():
+    s = pd.Series(np.r_[np.full(40, 20.0), np.full(40, 35.0)] + np.random.default_rng(0).normal(0, 1, 80),
+                  index=pd.date_range("2026-01-01", periods=80, freq="D"))
+    r = P.ruptures(s)
+    assert len(r) >= 1 and abs((r[0] - pd.Timestamp("2026-02-10")).days) <= 2
+    s2 = s.copy(); s2.iloc[60] = 2
+    an = P.anomalies_journalieres(s2)
+    assert pd.Timestamp("2026-03-02") in an.index
+
+
+def test_diagnostic(exp):
+    c = P.diagnostic(exp, exp.H, SITE)
+    titres = {x["titre"] for x in c}
+    assert "Onduleur PV à l'arrêt en plein jour" in titres
+    assert "Alarmes répétitives à heure fixe" in titres
+    assert "Consommation propre du stockage élevée" in titres
+    assert "« Alimentation fournie par le réseau » = charge de la batterie" in titres
+    assert "Redémarrages en série du SmartLogger" in titres
+    import re
+    assert not any(re.search(r"\d\.\d", (x["constat"] + x["preuves"]).replace("Net.8.128", "")) for x in c)  # virgule décimale
+
+
+def test_exports(exp):
+    c = P.diagnostic(exp, exp.H, SITE)
+    x = P.classeur_excel(exp, exp.H, SITE, c)
+    assert x[:2] == b"PK" and len(x) > 10000
+    w = P.rapport_word(exp, exp.H, SITE, c)
+    assert w[:2] == b"PK" and len(w) > 10000
+
+
+def test_archive_invalide():
+    with pytest.raises(ValueError):
+        P.charger_archive(b"pas un zip", "x.zip")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("readme.txt", "rien")
+    with pytest.raises(ValueError):
+        P.charger_archive(buf.getvalue(), "vide.zip")
+
+
+@pytest.mark.parametrize("page", sorted(p.name for p in (RACINE / "vues").glob("4[0-7]_pv_*.py")))
+def test_pages_avec_export(page, archive, monkeypatch):
+    from streamlit.testing.v1 import AppTest
+    monkeypatch.setenv("AER_AUTH_DISABLED", "1")
+    monkeypatch.chdir(RACINE)
+    at = AppTest.from_file(str(RACINE / "vues" / page), default_timeout=180)
+    at.session_state["pvp_lib"] = {"Test — test.zip": archive}
+    at.session_state["pvp_sites"] = pd.DataFrame([{"fichier": "Test — test.zip", "site": "Test", "pc_kwc": 54, "region": "Sud"}])
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert not at.error, [e.value for e in at.error]
