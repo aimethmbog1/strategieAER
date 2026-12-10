@@ -139,8 +139,22 @@ def _normaliser(nom: str) -> str:
     return " ".join(t.replace("-", " ").replace("'", " ").split())
 
 
-# ----------------------------------------------------------------------------------------- bibliothèque d'archives
-def _bibliotheque() -> dict[str, bytes]:
+# ----------------------------------------------------------------------------------------- bibliothèque des centrales
+# Une centrale = une archive (registre « pv_perf_zip_<centrale> », une ligne de fichier) + une ligne dans le registre
+# « pv_perf_sites » (fiche, nom du fichier déposé, date et auteur du dépôt, résumé des indicateurs).
+# Les archives ne sont lues en base qu'à la consultation de la centrale. L'ancien registre commun « pv_perf_archives »
+# (versions précédentes) est relu puis migré au premier enregistrement.
+PREFIXE_ZIP = "pv_perf_zip_"
+
+
+def _registre_zip(cle: str) -> str:
+    import hashlib as _h
+    base = "".join(ch if ch.isalnum() else "_" for ch in _normaliser(cle))[:40].strip("_")
+    return f"{PREFIXE_ZIP}{base}_{_h.sha1(cle.encode()).hexdigest()[:6]}"
+
+
+def _cache_archives() -> dict[str, bytes]:
+    """Archives déjà lues pendant la session (et, au premier appel, celles de l'ancien registre commun)."""
     if "pvp_lib" not in st.session_state:
         lib = {}
         try:
@@ -149,7 +163,12 @@ def _bibliotheque() -> dict[str, bytes]:
         except Exception:  # noqa: BLE001
             pass
         st.session_state["pvp_lib"] = lib
+        st.session_state["pvp_legacy"] = set(lib)
     return st.session_state["pvp_lib"]
+
+
+def _bibliotheque() -> dict[str, bytes]:  # compatibilité
+    return _cache_archives()
 
 
 def _parametres_sites() -> pd.DataFrame:
@@ -164,15 +183,134 @@ def _parametres_sites() -> pd.DataFrame:
     return st.session_state["pvp_sites"]
 
 
-def _enregistrer_bibliotheque() -> bool:
+def liste_centrales() -> list[str]:
+    """Clés des centrales enregistrées (fiche en base ou archive chargée pendant la session)."""
+    sp = _parametres_sites()
+    cles_ = list(sp["fichier"].dropna().astype(str)) if "fichier" in sp else []
+    for k in _cache_archives():
+        if k not in cles_:
+            cles_.append(k)
+    return sorted(set(cles_), key=lambda k: _libelle_centrale(k).lower())
+
+
+def _libelle_centrale(cle: str) -> str:
+    d = fiche_courante(cle)
+    return str(_v(d, "site", cle.split(" — ")[0]))
+
+
+def contenu_archive(cle: str) -> bytes | None:
+    lib = _cache_archives()
+    if cle in lib:
+        return lib[cle]
+    try:
+        from .storage import charger_fichiers
+        f = charger_fichiers(_registre_zip(cle))
+        if f:
+            lib[cle] = f[0]["contenu"]
+            return lib[cle]
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+def centrale_existante(nom: str) -> str | None:
+    """Clé de la centrale déjà enregistrée sous ce nom (accents, casse et tirets ignorés), sinon None."""
+    cible = _normaliser(nom)
+    for k in liste_centrales():
+        if _normaliser(_libelle_centrale(k)) == cible or _normaliser(k.split(" — ")[0]) == cible:
+            return k
+    return None
+
+
+def _resume(contenu: bytes, nom_fichier: str, d: dict) -> dict:
+    """Résumé enregistré avec la centrale (affiché dans la liste sans relire l'archive)."""
+    try:
+        exp = _lire(empreinte(contenu), contenu, nom_fichier)
+    except ValueError:
+        return {}
+    site = _site_depuis(d, d.get("fichier", ""))
+    H = exp.H
+    H30 = H[H.index >= H.index.max().normalize() - pd.Timedelta(days=29)]
+    k = P.indicateurs(H30, site)
+    au = P.autonomie(H, site) if "conso" in H.columns else {}
+    return {"res_debut": f"{exp.debut:%Y-%m-%d}", "res_fin": f"{exp.fin:%Y-%m-%d %H:%M}",
+            "res_couverture": round(P.qualite(H)["couverture"], 4), "res_pv_j": round(k.get("pv_jour", np.nan), 1),
+            "res_conso_j": round(k.get("conso_jour", np.nan), 1),
+            "res_productible": round(k.get("productible", np.nan), 3) if site.pc_connue else "",
+            "res_extinction": (au.get("heure_extinction") or "> 72 h") + (f" J+{au['jour_extinction']}" if au.get("jour_extinction") else "")
+            if au else "", "res_alarmes": len(exp.alarmes)}
+
+
+def _migrer_ancien_registre() -> None:
+    """Réécrit chaque archive de l'ancien registre commun dans son propre registre, puis vide l'ancien."""
+    anciens = st.session_state.get("pvp_legacy") or set()
+    if not anciens:
+        return
+    from .storage import enregistrer_fichiers
+    lib = _cache_archives()
+    for k in list(anciens):
+        if k in lib and enregistrer_fichiers(_registre_zip(k), [{"fichier": k, "contenu": lib[k]}], "migration"):
+            anciens.discard(k)
+    if not anciens:
+        enregistrer_fichiers(CLE_ARCHIVES, [], "archives migrées vers un registre par centrale")
+    st.session_state["pvp_legacy"] = anciens
+
+
+def enregistrer_centrale(cle: str, contenu: bytes | None, champs: dict, nom_fichier: str | None = None) -> bool:
+    """Enregistre (ou écrase) la centrale `cle` : archive (si fournie) + fiche + résumé. Renvoie True si la base est à jour ;
+    sinon les données restent disponibles pour la session."""
+    from .auth import utilisateur
+    sp = _parametres_sites()
+    ancien = fiche_courante(cle)
+    ligne = {**ancien, **{k: v for k, v in champs.items()}, "fichier": cle}
+    if contenu is not None:
+        _cache_archives()[cle] = contenu
+        u = utilisateur() or {}
+        ligne.update({"nom_fichier": nom_fichier or "", "date_depot": pd.Timestamp.now().strftime("%Y-%m-%d %H:%M"),
+                      "auteur_depot": u.get("nom") or u.get("login") or ""})
+        if ancien.get("date_depot"):
+            ligne["remplacements"] = int(float(_v(ancien, "remplacements", 0))) + 1
+    arch = contenu if contenu is not None else contenu_archive(cle)
+    if arch is not None:
+        ligne.update(_resume(arch, ligne.get("nom_fichier") or cle.split(" — ")[-1], ligne))
+    st.session_state["pvp_sites"] = pd.concat([sp[sp["fichier"] != cle], pd.DataFrame([ligne]).astype(str)], ignore_index=True)
+    st.session_state.pop("pvp_memo", None)
     try:
         from .storage import enregistrer, enregistrer_fichiers
-        ok = enregistrer_fichiers(CLE_ARCHIVES, [{"fichier": k, "contenu": v} for k, v in sorted(_bibliotheque().items())],
-                                  f"{len(_bibliotheque())} export(s) SmartLogger")
-        ok2 = enregistrer(CLE_SITES, _parametres_sites().astype(str), "paramètres des centrales analysées")
+        ok = True
+        if contenu is not None:
+            ok = enregistrer_fichiers(_registre_zip(cle), [{"fichier": cle, "contenu": contenu}],
+                                      f"export SmartLogger — {ligne.get('site', cle)}")
+        ok2 = enregistrer(CLE_SITES, st.session_state["pvp_sites"].astype(str), f"centrale {ligne.get('site', cle)}")
+        if ok and ok2:
+            _migrer_ancien_registre()
         return bool(ok and ok2)
     except Exception:  # noqa: BLE001
         return False
+
+
+def supprimer_centrale(cle: str) -> bool:
+    sp = _parametres_sites()
+    st.session_state["pvp_sites"] = sp[sp["fichier"] != cle].reset_index(drop=True)
+    _cache_archives().pop(cle, None)
+    (st.session_state.get("pvp_legacy") or set()).discard(cle)
+    if st.session_state.get("pvp_fichier") == cle:
+        st.session_state.pop("pvp_fichier", None)
+    try:
+        from .storage import enregistrer, enregistrer_fichiers
+        ok = enregistrer_fichiers(_registre_zip(cle), [], "centrale supprimée")
+        ok2 = enregistrer(CLE_SITES, st.session_state["pvp_sites"].astype(str), "centrale supprimée")
+        if st.session_state.get("pvp_legacy") is not None:
+            enregistrer_fichiers(CLE_ARCHIVES, [{"fichier": k, "contenu": _cache_archives()[k]}
+                                                for k in st.session_state["pvp_legacy"] if k in _cache_archives()], "mise à jour")
+        return bool(ok and ok2)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _enregistrer_bibliotheque() -> bool:  # compatibilité : enregistre la fiche de la centrale courante
+    cle = st.session_state.get("pvp_fichier")
+    return enregistrer_centrale(cle, None, fiche_courante(cle)) if cle else False
 
 
 @st.cache_data(show_spinner=False, max_entries=6)
@@ -346,34 +484,55 @@ def _depot(zone, cle: str = "pvp_depot"):
                 zone.caption("Localité hors référentiel : complétez la fiche.")
     if not nom_libre:
         return
+    existante = centrale_existante(nom_libre)
     cons = P.consignes_batterie(exp.journal)
-    d0 = _valeurs_referentiel(ligne)
-    if cons.get("fin_de_charge"):
-        d0["soc_max"] = cons["fin_de_charge"]
-    if cons.get("seuil_bas_probable"):
-        d0["soc_min"] = cons["seuil_bas_probable"]
+    if existante:
+        d0 = fiche_courante(existante)
+        nom_libre = str(_v(d0, "site", nom_libre))
+        with zone.container(border=True):
+            zone.warning(f"**{nom_libre}** est déjà enregistrée : export « {_v(d0, 'nom_fichier', '—')} » déposé le "
+                         f"{_v(d0, 'date_depot', '—')}, données du {_v(d0, 'res_debut', '—')} au {_v(d0, 'res_fin', '—')}.")
+            nv_fin = f"{exp.fin:%Y-%m-%d %H:%M}"
+            ancien_fin = str(_v(d0, "res_fin", ""))
+            zone.markdown(f"Nouvel export : données du **{exp.debut:%Y-%m-%d}** au **{nv_fin}**.")
+            if ancien_fin and nv_fin < ancien_fin:
+                zone.error("Le nouvel export s'arrête **avant** l'export enregistré : il est plus ancien. Vérifiez le fichier "
+                           "avant d'écraser.")
+            elif str(_v(d0, "res_debut", "")) and f"{exp.debut:%Y-%m-%d}" > str(_v(d0, "res_debut", ""))[:10]:
+                zone.info("Le nouvel export commence plus tard que l'export enregistré : l'historique antérieur sera perdu "
+                          "si vous écrasez (le SmartLogger ne conserve qu'un historique limité).")
+            confirme = zone.checkbox(f"Écraser les données de performances de {nom_libre} par ce nouvel export "
+                                     "(la fiche de la centrale est conservée)", key=f"{cle}_ecraser")
+    else:
+        confirme = True
+        d0 = _valeurs_referentiel(ligne)
+        if cons.get("fin_de_charge"):
+            d0["soc_max"] = cons["fin_de_charge"]
+        if cons.get("seuil_bas_probable"):
+            d0["soc_min"] = cons["seuil_bas_probable"]
     with zone.container(border=True):
         fiche = _champs_fiche(st, f"{cle}_{_normaliser(nom_libre)}", d0, complet=False)
-    if zone.button("Ajouter à la bibliothèque et analyser", type="primary", key=f"{cle}_ok", width="stretch"):
+    libelle = "Écraser les données et analyser" if existante else "Enregistrer la centrale et analyser"
+    if zone.button(libelle, type="primary", key=f"{cle}_ok", width="stretch", disabled=not confirme):
         if not fiche["region"]:
             zone.warning("Choisissez la région (elle sert aussi au calcul de l'ensoleillement théorique).")
             return
-        cle_f = f"{nom_libre} — {f.name}"
-        _bibliotheque()[cle_f] = contenu
-        params = {"fichier": cle_f, "site": nom_libre, **fiche,
-                  "lat": d0.get("lat") if d0.get("lat") is not None and not pd.isna(d0.get("lat")) else P.COORD_REGIONS[fiche["region"]][0],
-                  "lon": d0.get("lon") if d0.get("lon") is not None and not pd.isna(d0.get("lon")) else P.COORD_REGIONS[fiche["region"]][1],
-                  "soc_min": d0.get("soc_min", 0.10), "soc_max": d0.get("soc_max", 0.92)}
-        sp = _parametres_sites()
-        sp = pd.concat([sp[sp["fichier"] != cle_f], pd.DataFrame([params]).astype(str)], ignore_index=True)
-        st.session_state["pvp_sites"] = sp
+        cle_f = existante or nom_libre
+        champs = {"site": nom_libre, **fiche}
+        if not existante:
+            champs.update({
+                "lat": d0.get("lat") if d0.get("lat") is not None and not pd.isna(d0.get("lat")) else P.COORD_REGIONS[fiche["region"]][0],
+                "lon": d0.get("lon") if d0.get("lon") is not None and not pd.isna(d0.get("lon")) else P.COORD_REGIONS[fiche["region"]][1],
+                "soc_min": d0.get("soc_min", 0.10), "soc_max": d0.get("soc_max", 0.92)})
+        with st.spinner("Enregistrement…"):
+            ok = enregistrer_centrale(cle_f, contenu, champs, f.name)
         st.session_state["pvp_fichier"] = cle_f
         for k in [k for k in st.session_state if k.startswith("pvp_p_")]:
             del st.session_state[k]
-        if _enregistrer_bibliotheque():
-            st.toast("Export enregistré dans la base : il reste disponible pour toute l'équipe.", icon="✅")
-        else:
-            st.toast("Export chargé pour cette session (enregistrement en base indisponible ou non autorisé).", icon="ℹ️")
+        verbe = "remplacées" if existante else "enregistrées"
+        st.toast(f"Données de {nom_libre} {verbe} dans la base : disponibles pour toute l'équipe." if ok else
+                 f"Données de {nom_libre} chargées pour cette session (enregistrement en base indisponible ou non autorisé).",
+                 icon="✅" if ok else "ℹ️")
         st.rerun()
 
 
@@ -414,12 +573,8 @@ def editeur_fiche(ctx) -> None:
         fiche = _champs_fiche(st, "pvp_p", d, complet=True)
         ok = st.form_submit_button("💾 Enregistrer la fiche", type="primary", width="stretch")
     if ok:
-        sp = _parametres_sites()
-        row = {**{k: v for k, v in d.items() if k not in fiche}, "fichier": ctx.fichier, "site": nom, **fiche}
-        st.session_state["pvp_sites"] = pd.concat([sp[sp["fichier"] != ctx.fichier], pd.DataFrame([row]).astype(str)],
-                                                  ignore_index=True)
-        st.session_state.pop("pvp_memo", None)
-        st.toast("Fiche enregistrée dans la base." if _enregistrer_bibliotheque() else "Fiche gardée pour cette session.", icon="✅")
+        bon = enregistrer_centrale(ctx.fichier, None, {"site": nom, **fiche})
+        st.toast("Fiche enregistrée dans la base." if bon else "Fiche gardée pour cette session.", icon="✅")
         st.rerun()
 
 
@@ -452,35 +607,44 @@ def contexte(titre: str, sous_titre: str = "", icone: str = "☀️") -> Context
     st.title(f"{icone} {titre}")
     if sous_titre:
         st.caption(sous_titre)
-    lib = _bibliotheque()
+    cles_ = liste_centrales()
     with st.sidebar:
-        st.markdown("**📦 Export analysé**")
-        if lib:
-            noms = sorted(lib)
+        st.markdown("**🏭 Centrale analysée**")
+        if cles_:
             cur = st.session_state.get("pvp_fichier")
-            fichier = st.selectbox("Archive", noms, index=noms.index(cur) if cur in noms else 0, key="pvp_sel",
-                                   label_visibility="collapsed")
+            fichier = st.selectbox("Centrale", cles_, index=cles_.index(cur) if cur in cles_ else 0, key="pvp_sel",
+                                   format_func=_libelle_centrale, label_visibility="collapsed")
             if fichier != cur:
                 st.session_state["pvp_fichier"] = fichier
                 for k in [k for k in st.session_state if k.startswith("pvp_p_")]:
                     del st.session_state[k]
-        with st.expander("➕ Ajouter un export", expanded=not lib):
+            st.caption(f"{len(cles_)} centrale(s) enregistrée(s) · liste complète : page « Centrales enregistrées ».")
+        with st.expander("➕ Charger une autre centrale / mettre à jour", expanded=not cles_):
+            st.caption("Si la centrale existe déjà, vous pourrez écraser ses données par le nouvel export.")
             _depot(st, "pvp_depot_side")
-    if not lib:
-        st.info("Aucun export n'est encore chargé. Déposez l'archive **HistoryData** exportée du SmartLogger "
+    if not cles_:
+        st.info("Aucune centrale n'est encore enregistrée. Déposez l'archive **HistoryData** exportée du SmartLogger "
                 "(menu Maintenance › Exporter les données), dans le menu latéral ou ci-dessous.")
         _depot(st, "pvp_depot_main")
         with st.expander("Que contient l'analyse ?"):
             st.markdown(AIDE)
         return None
-    fichier = st.session_state.get("pvp_fichier") or sorted(lib)[0]
+    fichier = st.session_state.get("pvp_fichier")
+    if fichier not in cles_:
+        fichier = cles_[0]
     st.session_state["pvp_fichier"] = fichier
-    contenu = lib[fichier]
+    with st.spinner("Chargement de l'export…"):
+        contenu = contenu_archive(fichier)
+    if contenu is None:
+        st.error(f"L'archive de « {_libelle_centrale(fichier)} » est introuvable en base. Déposez de nouveau son export "
+                 "(menu latéral) : la fiche sera conservée.")
+        return None
+    nom_f = str(_v(fiche_courante(fichier), "nom_fichier", "")) or fichier.split(" — ")[-1]
     try:
         with st.spinner("Lecture de l'export…"):
-            exp = _lire(empreinte(contenu), contenu, fichier.split(" — ")[-1])
+            exp = _lire(empreinte(contenu), contenu, nom_f if nom_f.lower().endswith(".zip") else "archive.zip")
     except ValueError as exc:
-        st.error(f"L'archive « {fichier} » n'est pas exploitable : {exc}")
+        st.error(f"L'archive de « {_libelle_centrale(fichier)} » n'est pas exploitable : {exc}")
         return None
     site = _parametres_site(fichier, exp)
     a, b = _periode(exp)

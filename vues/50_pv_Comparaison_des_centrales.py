@@ -15,7 +15,7 @@ ctx = U.contexte("Comparaison des centrales", "Les mêmes indicateurs, calculés
 if ctx is None:
     st.stop()
 
-lib = U._bibliotheque()
+cles_centrales = U.liste_centrales()
 fen = st.radio("Fenêtre de comparaison", ["30 derniers jours de chaque export", "90 derniers jours", "Tout l'historique"],
                horizontal=True, key="pvp_cmp_fen")
 n_j = {"30 derniers jours de chaque export": 30, "90 derniers jours": 90, "Tout l'historique": None}[fen]
@@ -23,7 +23,7 @@ n_j = {"30 derniers jours de chaque export": 30, "90 derniers jours": 90, "Tout 
 
 @st.cache_data(show_spinner=False, max_entries=64)
 def _ligne(empr: str, fichier: str, fiche: tuple, n_jours, _contenu: bytes) -> dict:  # noqa: ARG001
-    exp = U._lire(empr, _contenu, fichier.split(" — ")[-1])
+    exp = U._lire(empr, _contenu, "archive.zip")
     site = U._site_depuis(dict(fiche), fichier)
     H = exp.H if n_jours is None else exp.H[exp.H.index >= exp.H.index.max().normalize() - pd.Timedelta(days=n_jours - 1)]
     k = P.indicateurs(H, site)
@@ -48,13 +48,17 @@ def _ligne(empr: str, fichier: str, fiche: tuple, n_jours, _contenu: bytes) -> d
 
 lignes = []
 barre = st.progress(0.0, text="Calcul des indicateurs…")
-for i, (f, contenu) in enumerate(sorted(lib.items())):
+for i, f in enumerate(cles_centrales):
     fiche = U.fiche_courante(f)
+    contenu = U.contenu_archive(f)
+    if contenu is None:
+        st.warning(f"{U._libelle_centrale(f)} : archive introuvable en base.")
+        continue
     try:
         lignes.append(_ligne(U.empreinte(contenu), f, tuple(sorted((k_, str(v)) for k_, v in fiche.items())), n_j, contenu))
     except Exception as exc:  # noqa: BLE001
         st.warning(f"{f} : calcul impossible ({exc}).")
-    barre.progress((i + 1) / len(lib), text=f"Calcul des indicateurs… {f}")
+    barre.progress((i + 1) / len(cles_centrales), text=f"Calcul des indicateurs… {U._libelle_centrale(f)}")
 barre.empty()
 T = pd.DataFrame(lignes)
 if T.empty:

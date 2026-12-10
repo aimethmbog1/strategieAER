@@ -298,3 +298,89 @@ def test_autonomie_depend_des_abonnes(exp):
     assert a2["perte_fixe_kw"] == a1["perte_fixe_kw"]          # la consommation propre ne dépend pas des abonnés
     A = P.autonomie_selon_abonnes(exp.H, SITE_COMPLET, [50, 100, 200, 400])
     assert A["autonomie_h"].is_monotonic_decreasing
+
+
+def test_bibliotheque_enregistrer_consulter_ecraser(archive, monkeypatch, tmp_path):
+    """Enregistrement d'une centrale, d'une seconde, puis écrasement de la première : la fiche est conservée, l'archive
+    remplacée, et tout est relu depuis la base dans une nouvelle session."""
+    from streamlit.testing.v1 import AppTest
+    monkeypatch.setenv("AER_AUTH_DISABLED", "1")
+    monkeypatch.chdir(RACINE)
+
+    def scenario():
+        import io as _io
+        import zipfile as _zf
+        import streamlit as st
+        from utils import pv_perf_ui as U
+        etape = st.session_state.get("etape", 0)
+        z = st.session_state["zip"]
+        if etape == 0:
+            for k in U.liste_centrales():
+                U.supprimer_centrale(k)
+            U.enregistrer_centrale("Centrale A", z, {"site": "Centrale A", "region": "Sud", "menages": 50, "tranche": "T1"}, "a.zip")
+            U.enregistrer_centrale("Centrale B", z, {"site": "Centrale B", "region": "Est"}, "b.zip")
+            st.session_state["r0"] = U.liste_centrales()
+            st.session_state["exist"] = U.centrale_existante("centrale-a")
+            # nouvel export (même contenu + un fichier en plus) qui écrase A
+            buf = _io.BytesIO()
+            with _zf.ZipFile(_io.BytesIO(z)) as src, _zf.ZipFile(buf, "w") as dst:
+                for i in src.infolist():
+                    dst.writestr(i, src.read(i))
+                dst.writestr("note.txt", "v2")
+            st.session_state["z2"] = buf.getvalue()
+            U.enregistrer_centrale("Centrale A", buf.getvalue(), {}, "a_v2.zip")
+        else:
+            st.session_state["fiche_A"] = U.fiche_courante("Centrale A")
+            st.session_state["contenu_A"] = U.contenu_archive("Centrale A")
+            st.session_state["r1"] = U.liste_centrales()
+
+    at = AppTest.from_function(scenario, default_timeout=120)
+    at.session_state["zip"] = archive
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert at.session_state["r0"] == ["Centrale A", "Centrale B"]
+    assert at.session_state["exist"] == "Centrale A"
+    z2 = at.session_state["z2"]
+    # nouvelle session : tout vient de la base
+    at2 = AppTest.from_function(scenario, default_timeout=120)
+    at2.session_state["zip"] = archive
+    at2.session_state["etape"] = 1
+    at2.run()
+    assert not at2.exception, [e.value for e in at2.exception]
+    f = at2.session_state["fiche_A"]
+    assert at2.session_state["r1"] == ["Centrale A", "Centrale B"]
+    assert at2.session_state["contenu_A"] == z2                      # archive écrasée
+    assert f["nom_fichier"] == "a_v2.zip" and f["tranche"] == "T1" and f["menages"] == "50"   # fiche conservée
+    assert f["remplacements"] == "1" and f["res_debut"] == "2026-01-01"
+
+
+def test_migration_ancien_registre(archive, monkeypatch):
+    from streamlit.testing.v1 import AppTest
+    monkeypatch.setenv("AER_AUTH_DISABLED", "1")
+    monkeypatch.chdir(RACINE)
+
+    def scenario():
+        import pandas as _pd
+        import streamlit as st
+        from utils import pv_perf_ui as U
+        from utils.storage import charger_fichiers, enregistrer, enregistrer_fichiers
+        if st.session_state.get("etape", 0) == 0:
+            enregistrer_fichiers("pv_perf_archives", [{"fichier": "Ancienne — x.zip", "contenu": st.session_state["zip"]}])
+            enregistrer("pv_perf_sites", _pd.DataFrame([{"fichier": "Ancienne — x.zip", "site": "Ancienne", "region": "Sud"}]))
+        else:
+            st.session_state["avant"] = U.liste_centrales()
+            st.session_state["lu"] = U.contenu_archive("Ancienne — x.zip") is not None
+            U.enregistrer_centrale("Ancienne — x.zip", None, {"menages": 10})
+            st.session_state["ancien_vide"] = charger_fichiers("pv_perf_archives") == []
+            st.session_state["nouveau"] = len(charger_fichiers(U._registre_zip("Ancienne — x.zip"))) == 1
+
+    at = AppTest.from_function(scenario, default_timeout=120)
+    at.session_state["zip"] = archive
+    at.run()
+    at2 = AppTest.from_function(scenario, default_timeout=120)
+    at2.session_state["zip"] = archive
+    at2.session_state["etape"] = 1
+    at2.run()
+    assert not at2.exception, [e.value for e in at2.exception]
+    assert "Ancienne — x.zip" in at2.session_state["avant"] and at2.session_state["lu"]
+    assert at2.session_state["ancien_vide"] and at2.session_state["nouveau"]
