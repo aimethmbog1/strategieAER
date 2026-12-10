@@ -115,6 +115,12 @@ def referentiel_sites() -> pd.DataFrame:
         return pd.DataFrame(columns=["nom", "region", "departement", "antenne", "puissance_kwc"])
 
 
+def _normaliser(nom: str) -> str:
+    import unicodedata
+    t = unicodedata.normalize("NFKD", str(nom)).encode("ascii", "ignore").decode().lower()
+    return " ".join(t.replace("-", " ").replace("'", " ").split())
+
+
 # ----------------------------------------------------------------------------------------- bibliothèque d'archives
 def _bibliotheque() -> dict[str, bytes]:
     if "pvp_lib" not in st.session_state:
@@ -204,7 +210,7 @@ class Contexte:
 
 
 def _depot(zone, cle: str = "pvp_depot"):
-    """Zone de dépôt d'un nouvel export, avec rattachement à une centrale du référentiel."""
+    """Zone de dépôt d'un nouvel export : la localité est saisie par l'utilisateur, puis rapprochée du référentiel AER."""
     ref = referentiel_sites()
     f = zone.file_uploader("Export SmartLogger (archive HistoryData .zip)", type=["zip"], key=cle,
                            help="SmartLogger › Maintenance › Exporter les données : l'archive contient perfmg_hour.csv, "
@@ -218,20 +224,49 @@ def _depot(zone, cle: str = "pvp_depot"):
         zone.error(f"Archive non exploitable : {exc}")
         return
     zone.success(f"{f.name} lu : {len(exp.H):,} heures du {date_fr(exp.debut)} au {date_fr(exp.fin)}.".replace(",", " "))
-    noms = ["(centrale hors référentiel)"] + ref["nom"].dropna().tolist()
-    site = zone.selectbox("Centrale concernée", noms, key=f"{cle}_site",
-                          help="Le référentiel AER (499 centrales) fournit la puissance crête et la région.")
-    nom_libre = zone.text_input("Nom de la centrale", key=f"{cle}_nom") if site.startswith("(") else site
+    zone.markdown("**Localité de la centrale**")
+    nom_libre = zone.text_input("Localité", key=f"{cle}_nom", placeholder="ex. Meyo Biboulou",
+                                help="Saisissez le nom de la localité. L'export ne l'indique pas : rien n'est deviné.").strip()
+    ligne = pd.DataFrame()
+    if nom_libre:
+        cible = _normaliser(nom_libre)
+        exact = ref[ref["nom"].map(_normaliser) == cible]
+        if len(exact):
+            ligne = exact.head(1)
+            nom_libre = str(ligne["nom"].iloc[0])  # orthographe officielle du référentiel
+            zone.caption(f"Trouvée dans le référentiel AER : {fr(ligne['puissance_kwc'].iloc[0], 1, 'kWc')} · "
+                         f"région {ligne['region'].iloc[0]} · {ligne['antenne'].iloc[0]}. Valeurs modifiables ensuite.")
+        else:
+            import difflib
+            proches = difflib.get_close_matches(cible, ref["nom"].dropna().map(_normaliser).tolist(), n=5, cutoff=0.75)
+            noms_proches = [n for n in ref["nom"].dropna() if _normaliser(n) in proches]
+            choix = "Garder la saisie telle quelle"
+            if noms_proches:
+                choix = zone.radio("Localités proches dans le référentiel", ["Garder la saisie telle quelle"] + noms_proches,
+                                   key=f"{cle}_proche")
+            if choix != "Garder la saisie telle quelle":
+                ligne = ref[ref["nom"] == choix].head(1)
+                nom_libre = choix
+            else:
+                zone.caption("Localité hors référentiel : indiquez sa puissance crête et sa région.")
+    pc_saisie, region_saisie = 0.0, None
+    if nom_libre and ligne.empty:
+        c1, c2 = zone.columns(2)
+        pc_saisie = c1.number_input("Puissance crête (kWc)", 0.0, 5000.0, 0.0, 0.1, key=f"{cle}_pc")
+        regions = list(P.COORD_REGIONS)
+        region_saisie = c2.selectbox("Région", regions, index=None, placeholder="Choisir", key=f"{cle}_region")
     if zone.button("Ajouter à la bibliothèque et analyser", type="primary", key=f"{cle}_ok", width="stretch"):
         if not nom_libre:
-            zone.warning("Indiquez le nom de la centrale.")
+            zone.warning("Saisissez la localité de la centrale.")
+            return
+        if ligne.empty and region_saisie is None:
+            zone.warning("Choisissez la région de la localité (elle sert au calcul de l'ensoleillement théorique).")
             return
         cle_f = f"{nom_libre} — {f.name}"
         _bibliotheque()[cle_f] = contenu
-        ligne = ref[ref["nom"] == nom_libre]
-        params = {"fichier": cle_f, "site": nom_libre,
-                  "pc_kwc": float(ligne["puissance_kwc"].iloc[0]) if len(ligne) and pd.notna(ligne["puissance_kwc"].iloc[0]) else 0.0,
-                  "region": (ligne["region"].iloc[0] if len(ligne) and pd.notna(ligne["region"].iloc[0]) else "Centre")}
+        pc_ref = float(ligne["puissance_kwc"].iloc[0]) if len(ligne) and pd.notna(ligne["puissance_kwc"].iloc[0]) else pc_saisie
+        params = {"fichier": cle_f, "site": nom_libre, "pc_kwc": pc_ref,
+                  "region": (ligne["region"].iloc[0] if len(ligne) and pd.notna(ligne["region"].iloc[0]) else region_saisie)}
         sp = _parametres_sites()
         sp = pd.concat([sp[sp["fichier"] != cle_f], pd.DataFrame([params])], ignore_index=True)
         st.session_state["pvp_sites"] = sp
