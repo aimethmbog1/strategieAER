@@ -1635,8 +1635,15 @@ def simuler_nuit(profil_kw: pd.Series, energie_depart: float, perte_fixe: float,
 
 
 def autonomie(H: pd.DataFrame, site: Site, jours_profil: int = 14, soc_depart: float | None = None,
-              menages_en_plus: int = 0, facteur_charge: float = 1.0, heure_arret_pv: int = 17) -> dict:
-    """Autonomie de la centrale et heure d'extinction prévue si le PV cesse de produire à `heure_arret_pv`."""
+              menages_en_plus: int = 0, facteur_charge: float = 1.0, heure_arret_pv: int = 17,
+              abonnes: int | None = None) -> dict:
+    """Autonomie de la centrale et heure d'extinction prévue si le PV cesse de produire à `heure_arret_pv`.
+
+    Deux sources : les données de l'export (profil de consommation, consommation propre du stockage, rendement du PCS,
+    énergie stockée) et le nombre d'abonnés. La consommation mesurée correspond aux `site.menages` abonnés raccordés
+    pendant la période ; pour `abonnes` abonnés, elle est mise à l'échelle par abonné (consommation par abonné
+    constante). La consommation propre du stockage, elle, ne dépend pas du nombre d'abonnés.
+    """
     out = {}
     if "conso" not in H.columns or not {"ess_ch", "ess_dis"} <= set(H.columns):
         return out
@@ -1645,6 +1652,8 @@ def autonomie(H: pd.DataFrame, site: Site, jours_profil: int = 14, soc_depart: f
     a = fx.get("perte_fixe_kw", 0.0) if fx else 0.0
     rm = min(fx.get("rendement_marginal", 0.95), 1.0) if fx else 0.92
     prof = profil_recent(H, jours_profil) * facteur_charge
+    if abonnes is not None and site.menages > 0:
+        prof = prof * (abonnes / site.menages)
     if menages_en_plus and site.menages > 0:
         prof = prof * (1 + menages_en_plus / site.menages)
     s17 = soc_a_heure(H, site, heure_arret_pv)
@@ -1654,7 +1663,11 @@ def autonomie(H: pd.DataFrame, site: Site, jours_profil: int = 14, soc_depart: f
     sim = simuler_nuit(prof, E * depart, a, rm, heure_arret_pv, reprise)
     besoin_j = a * 24 + prof.sum() / rm
     besoin_nuit = sum(a + prof.iloc[h % 24] / rm for h in range(heure_arret_pv, 24 + reprise))
-    out.update({"capacite_utile_kwh": E, "source_capacite": src, "perte_fixe_kw": a, "rendement_pcs": rm,
+    n_ab = abonnes if (abonnes is not None and site.menages > 0) else (site.menages or None)
+    if n_ab is not None and menages_en_plus:
+        n_ab += menages_en_plus
+    out.update({"abonnes": n_ab, "conso_par_abonne_j": (prof.sum() / n_ab) if n_ab else np.nan,
+                "capacite_utile_kwh": E, "source_capacite": src, "perte_fixe_kw": a, "rendement_pcs": rm,
                 "soc_depart": depart, "soc_observe": soc_obs, "jours_batterie_pleine": int(s17["pleine"].sum()) if len(s17) else 0,
                 "jours_analyses": len(s17), "energie_depart_kwh": E * depart, "heure_reprise_pv": reprise,
                 "besoin_journalier_dc_kwh": besoin_j, "besoin_nuit_dc_kwh": besoin_nuit,
@@ -1662,6 +1675,22 @@ def autonomie(H: pd.DataFrame, site: Site, jours_profil: int = 14, soc_depart: f
                 "autonomie_pleine_h": E / (besoin_j / 24) if besoin_j else np.nan,
                 "profil": prof, "soc_17h": s17, **sim})
     return out
+
+
+def autonomie_selon_abonnes(H: pd.DataFrame, site: Site, valeurs: list[int], jours_profil: int = 14,
+                            soc_depart: float = 1.0, heure_arret_pv: int = 17) -> pd.DataFrame:
+    """Autonomie et heure d'extinction pour une série de nombres d'abonnés (mêmes données, simulation directe)."""
+    base = autonomie(H, site, jours_profil=jours_profil, soc_depart=soc_depart, heure_arret_pv=heure_arret_pv)
+    if not base or site.menages <= 0:
+        return pd.DataFrame()
+    lignes = []
+    for n in valeurs:
+        r = simuler_nuit(base["profil"] * (n / site.menages), base["capacite_utile_kwh"] * soc_depart, base["perte_fixe_kw"],
+                         base["rendement_pcs"], heure_arret_pv, base["heure_reprise_pv"])
+        lignes.append({"abonnes": n, "autonomie_h": r["autonomie_h"], "heure_extinction": r["heure_extinction"],
+                       "jour_extinction": r["jour_extinction"], "tient_la_nuit": r["tient_la_nuit"],
+                       "marge_au_matin_kwh": r["marge_au_matin_kwh"]})
+    return pd.DataFrame(lignes)
 
 
 def capacite_accueil(H: pd.DataFrame, site: Site) -> dict:

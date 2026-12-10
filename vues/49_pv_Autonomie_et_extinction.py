@@ -33,8 +33,24 @@ with st.container(border=True):
     soc_choisi = c4.slider("Part de la fenêtre utile", 0.0, 1.0, float(soc_obs) if soc_obs and not np.isnan(soc_obs) else 1.0, 0.05,
                            key="pvp_aut_soc", disabled=mode != "Valeur choisie",
                            help="0 = seuil bas (coupure), 1 = fin de charge.")
+    st.markdown("**👥 Abonnés**")
+    c1, c2, c3 = st.columns([1, 1, 2])
+    n0 = int(c1.number_input("Abonnés raccordés pendant la période analysée", 0, 100000, int(site.menages), 1, key="pvp_aut_n0",
+                             help="Nombre de ménages (compteurs) dont la consommation figure dans l'export. Prérempli depuis la fiche."))
+    n_sim = int(c2.number_input("Abonnés à simuler", 0, 100000, n0, 1, key="pvp_aut_nsim", disabled=n0 <= 0,
+                                help="Pour tester un nombre d'abonnés différent (nouveaux branchements, départs)."))
+    if n0 <= 0:
+        c3.info("Indiquez le nombre d'abonnés : la consommation par abonné est tirée du fichier, puis multipliée par le nombre "
+                "d'abonnés à simuler.")
+    else:
+        c3.caption("L'autonomie est calculée à partir des données du fichier (profil de consommation, énergie stockée, "
+                   "consommation propre du stockage, rendement du PCS) et du nombre d'abonnés : consommation par abonné "
+                   "tirée du fichier × abonnés à simuler. La consommation propre du stockage reste fixe.")
 depart = {"Estimée d'après les données": None, "Batterie pleine": 1.0, "Valeur choisie": soc_choisi}[mode]
-au = P.autonomie(Ht, site, jours_profil=jours, soc_depart=depart, heure_arret_pv=h_arret)
+if n0 > 0:
+    site = P.Site(**{**site.__dict__, "menages": n0})
+au = P.autonomie(Ht, site, jours_profil=jours, soc_depart=depart, heure_arret_pv=h_arret,
+                 abonnes=n_sim if n0 > 0 else None)
 if not au or np.isnan(au["capacite_utile_kwh"]):
     st.error("Capacité de la batterie inconnue et aucune borne observable.")
     st.stop()
@@ -61,6 +77,16 @@ U.rangee([
     U.carte("Capacité utile", U.fr(au["capacite_utile_kwh"], 1, "kWh"), au["source_capacite"], U.GREY,
             "calculé" if site.batterie_kwh else "estimé"),
 ], 6)
+if n0 > 0:
+    U.rangee([
+        U.carte("Abonnés simulés", U.fr(n_sim, 0), f"{U.fr(n0, 0)} raccordés pendant la période"
+                + (f" ({n_sim - n0:+d})" if n_sim != n0 else ""), U.NAVY),
+        U.carte("Consommation par abonné", U.fr(au["profil"].sum() / n_sim if n_sim else np.nan, 2, "kWh/j"),
+                f"tirée du fichier ({jours} derniers jours complets)", U.NAVY, "calculé"),
+        U.carte("Consommation totale simulée", U.fr(au["profil"].sum(), 1, "kWh/j"), "usagers, hors consommation propre", U.NAVY, "calculé"),
+        U.carte("Consommation propre du stockage", U.fr(au["perte_fixe_kw"] * 24, 1, "kWh/j"),
+                f"{U.fr(au['perte_fixe_kw'], 2)} kW, indépendante du nombre d'abonnés", U.GREY, "calculé"),
+    ], 4)
 
 t1, t2, t3, t4 = st.tabs(["🌙 Décharge heure par heure", "🧪 Scénarios", "📆 Nuits passées", "📐 Méthode"])
 
@@ -116,14 +142,16 @@ with t2:
     section_title("Et si… ? Heure d'extinction selon les scénarios")
     c1, c2 = st.columns(2)
     n_plus = c1.number_input("Nouveaux ménages à raccorder", 0, 5000, 20, 5, key="pvp_aut_n",
-                             disabled=site.menages <= 0, help="Nécessite le nombre actuel de ménages dans la fiche.")
+                             disabled=n0 <= 0, help="Nécessite le nombre d'abonnés de la période.")
     croiss = c2.slider("Croissance de la consommation existante", -30, 200, 0, 5, format="%d %%", key="pvp_aut_c")
     M = P.mensuel(Ht)
     Mc = M[M["jours_complets"] >= 20]["conso_j"].dropna()
     pr = P.projection(Mc, 12, 6)
-    lignes = [("Situation actuelle", 0, 1.0)]
-    if site.menages > 0:
-        lignes += [(f"+{n_plus} ménages", n_plus, 1.0), (f"+{2 * n_plus} ménages", 2 * n_plus, 1.0)]
+    lignes = [("Situation actuelle" + (f" ({n0} abonnés)" if n0 else ""), 0, 1.0)]
+    if n0 > 0 and n_sim != n0:
+        lignes.append((f"{n_sim} abonnés (valeur simulée)", n_sim - n0, 1.0))
+    if n0 > 0:
+        lignes += [(f"+{n_plus} abonnés", n_plus, 1.0), (f"+{2 * n_plus} abonnés", 2 * n_plus, 1.0)]
     if croiss:
         lignes.append((f"Consommation {croiss:+d} %", 0, 1 + croiss / 100))
     if len(pr) and len(Mc):
@@ -144,15 +172,29 @@ with t2:
         "Tient la nuit": st.column_config.CheckboxColumn()})
     st.caption("« Après un jour couvert » : énergie à 17 h égale au minimum observé les jours où la batterie a été pleine "
                "(ou 60 % de la fenêtre utile à défaut). Les nouveaux ménages sont supposés consommer comme les ménages actuels.")
-    if site.menages > 0:
-        section_title("Nombre de ménages supplémentaires avant que la nuit ne soit plus couverte")
-        ns = np.arange(0, max(site.menages * 3, 60) + 1, max(1, site.menages // 20))
-        marges = [P.simuler_nuit(au["profil"] * (1 + n_ / site.menages), au["capacite_utile_kwh"], au["perte_fixe_kw"],
-                                 au["rendement_pcs"], h_arret, au["heure_reprise_pv"])["marge_au_matin_kwh"] for n_ in ns]
-        f = go.Figure(go.Scatter(x=ns, y=marges, mode="lines+markers", line=dict(color=U.NAVY)))
-        f.add_hline(y=0, line_color=U.RED)
-        f.update_layout(xaxis_title="ménages supplémentaires", yaxis_title="marge au lever du jour (kWh, batterie pleine)")
-        st.plotly_chart(U.fig(f, 320, False), width="stretch")
+    if n0 > 0:
+        section_title("Autonomie et heure d'extinction selon le nombre d'abonnés (batterie pleine à 17 h)")
+        pas = max(1, n0 // 25)
+        vals = list(range(max(pas, n0 // 4), n0 * 4 + 1, pas))
+        A = P.autonomie_selon_abonnes(Ht, site, vals, jours, 1.0, h_arret)
+        if len(A):
+            f = go.Figure()
+            f.add_scatter(x=A["abonnes"], y=A["autonomie_h"], mode="lines", name="Autonomie (h)", line=dict(color=U.NAVY, width=3),
+                          customdata=A[["heure_extinction", "jour_extinction"]].astype(str).values,
+                          hovertemplate="%{x} abonnés : %{y:.1f} h (extinction %{customdata[0]}, J+%{customdata[1]})<extra></extra>")
+            f.add_hline(y=au["duree_nuit_h"], line_dash="dash", line_color=U.RED,
+                        annotation_text=f"durée de la nuit ({h_arret} h → {au['heure_reprise_pv']} h)")
+            f.add_vline(x=n0, line_dash="dot", line_color=U.GREY, annotation_text="aujourd'hui")
+            lim = A[A["tient_la_nuit"]]["abonnes"].max() if A["tient_la_nuit"].any() else None
+            if lim and lim < A["abonnes"].max():
+                f.add_vline(x=lim, line_dash="dot", line_color=U.RED, annotation_text=f"limite ≈ {lim}")
+            f.update_layout(xaxis_title="nombre d'abonnés", yaxis_title="heures d'autonomie après l'arrêt du PV")
+            st.plotly_chart(U.fig(f, 360, False), width="stretch")
+            if lim and lim < A["abonnes"].max():
+                st.markdown(f"Batterie pleine à {h_arret} h, la nuit reste couverte jusqu'à environ **{lim} abonnés** "
+                            f"({lim - n0:+d} par rapport à aujourd'hui).")
+            st.caption("Même consommation par abonné que dans le fichier ; la capacité utile et la consommation propre du "
+                       "stockage restent celles tirées du fichier (ou de la fiche si la capacité nominale y est saisie).")
 
 with t3:
     section_title("Nuits des 60 derniers jours : énergie à 17 h et ce que la nuit a réellement consommé")

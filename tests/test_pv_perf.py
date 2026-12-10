@@ -286,3 +286,15 @@ def test_economie(exp):
     ec = P.economie(exp.H, SITE_COMPLET)
     assert ec["recettes_theoriques_fcfa"] == pytest.approx(ec["energie_servie_kwh"] * 100)
     assert ec["co2_evite_t"] > 0
+
+
+def test_autonomie_depend_des_abonnes(exp):
+    a1 = P.autonomie(exp.H, SITE_COMPLET, soc_depart=1.0)
+    a2 = P.autonomie(exp.H, SITE_COMPLET, soc_depart=1.0, abonnes=200)
+    assert a1["abonnes"] == 100 and a2["abonnes"] == 200
+    assert a2["profil"].sum() == pytest.approx(2 * a1["profil"].sum())
+    assert a2["conso_par_abonne_j"] == pytest.approx(a1["conso_par_abonne_j"])
+    assert a2["autonomie_h"] < a1["autonomie_h"]
+    assert a2["perte_fixe_kw"] == a1["perte_fixe_kw"]          # la consommation propre ne dépend pas des abonnés
+    A = P.autonomie_selon_abonnes(exp.H, SITE_COMPLET, [50, 100, 200, 400])
+    assert A["autonomie_h"].is_monotonic_decreasing
