@@ -217,14 +217,72 @@ def test_archive_invalide():
         P.charger_archive(buf.getvalue(), "vide.zip")
 
 
-@pytest.mark.parametrize("page", sorted(p.name for p in (RACINE / "vues").glob("4[0-7]_pv_*.py")))
+@pytest.mark.parametrize("page", sorted(p.name for p in (RACINE / "vues").glob("[45][0-9]_pv_*.py")))
 def test_pages_avec_export(page, archive, monkeypatch):
     from streamlit.testing.v1 import AppTest
     monkeypatch.setenv("AER_AUTH_DISABLED", "1")
     monkeypatch.chdir(RACINE)
     at = AppTest.from_file(str(RACINE / "vues" / page), default_timeout=180)
     at.session_state["pvp_lib"] = {"Test — test.zip": archive}
-    at.session_state["pvp_sites"] = pd.DataFrame([{"fichier": "Test — test.zip", "site": "Test", "pc_kwc": 54, "region": "Sud"}])
+    at.session_state["pvp_sites"] = pd.DataFrame([{"fichier": "Test — test.zip", "site": "Test", "pc_kwc": 54, "region": "Sud",
+                                                   "menages": 100, "batterie_kwh": 73, "date_mes": "2026-01-01"}]).astype(str)
     at.run()
     assert not at.exception, [e.value for e in at.exception]
     assert not at.error, [e.value for e in at.error]
+
+
+SITE_COMPLET = P.Site(nom="Test", pc_kwc=54, lat=2.9, lon=11.15, batterie_kwh=CAPA / 0.82, soc_min=0.10, soc_max=0.92,
+                      menages=100, region="Sud", departement="Dja-et-Lobo", arrondissement="Test", phase="Phase 3",
+                      tranche="T1", date_mes="2026-01-01", tarif_fcfa=100)
+
+
+def test_consignes_batterie():
+    j = P.lire_journal_utilisateurs(pd.DataFrame({
+        "Nom d'utilisateur": ["installer"] * 3, "Heure fonct.": ["2025-12-10 14:54:57"] * 3, "Source opération": ["WEB"] * 3,
+        "Paramètres": ["2 SOC->10 ChargePercent->70", "1 SOC->92 ChargePercent->0", "SmartLogger32767-End-of-charge SOC (off-grid): 92"]}))
+    c = P.consignes_batterie(j)
+    assert c["fin_de_charge"] == 0.92 and c["seuil_bas_probable"] == 0.10
+
+
+def test_mise_en_service(exp):
+    ms = P.mise_en_service(exp)
+    assert ms["premiere_production"] == pd.Timestamp("2026-01-01")
+
+
+def test_simulation_nuit_exacte():
+    prof = pd.Series(2.0, index=range(24))
+    r = P.simuler_nuit(prof, energie_depart=10.0, perte_fixe=0.5, rendement=1.0, heure_depart=17, heure_reprise=7)
+    assert r["autonomie_h"] == pytest.approx(4.0)          # 10 kWh / 2,5 kWh par heure
+    assert r["heure_extinction"] == "21:00" and not r["tient_la_nuit"]
+    r2 = P.simuler_nuit(prof, 100.0, 0.5, 1.0, 17, 7)
+    assert r2["tient_la_nuit"] and r2["marge_au_matin_kwh"] == pytest.approx(100 - 14 * 2.5)
+    assert r2["heure_extinction"] == "09:00" and r2["jour_extinction"] == 2   # 40 h après 17 h : surlendemain 9 h
+
+
+def test_autonomie_et_accueil(exp):
+    au = P.autonomie(exp.H, SITE_COMPLET)
+    assert au["capacite_utile_kwh"] == pytest.approx(CAPA, rel=1e-6)
+    assert au["perte_fixe_kw"] == pytest.approx(PERTE_FIXE, abs=0.03)
+    assert au["jours_batterie_pleine"] > 0 and 0 < au["soc_depart"] <= 1.0
+    plus = P.autonomie(exp.H, SITE_COMPLET, menages_en_plus=100)
+    assert plus["besoin_nuit_dc_kwh"] > au["besoin_nuit_dc_kwh"]
+    ca = P.capacite_accueil(exp.H, SITE_COMPLET)
+    assert ca["contrainte"] in ca["limites"]
+
+
+def test_raccordements_detecte_la_croissance():
+    H = _profil(jours=120, trou=None)
+    # saut de consommation au 60e jour (nouveaux branchements)
+    saut = H.index >= "2026-03-01"
+    H.loc[saut, "pcs_out"] = H.loc[saut, "pcs_out"] * 1.6
+    H = P.ajouter_derives(H)
+    rc = P.raccordements(H, SITE_COMPLET)
+    hausses = rc[rc["variation_pct"] > 0.08]
+    assert any(abs((d - pd.Timestamp("2026-03-01")).days) <= 3 for d in hausses["debut"])
+    assert rc["menages_estimes"].iloc[-1] == SITE_COMPLET.menages
+
+
+def test_economie(exp):
+    ec = P.economie(exp.H, SITE_COMPLET)
+    assert ec["recettes_theoriques_fcfa"] == pytest.approx(ec["energie_servie_kwh"] * 100)
+    assert ec["co2_evite_t"] > 0

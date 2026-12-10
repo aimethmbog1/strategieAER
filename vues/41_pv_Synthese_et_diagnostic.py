@@ -109,5 +109,5 @@ sk = U.sankey(H, 400)
 if sk is not None:
     st.plotly_chart(sk, width="stretch")
 U.note("<b>Lecture.</b> « Mesuré » : valeur du SmartLogger. « Calculé » : obtenu par bilan de mesures. « Estimé » : "
-       "dépend d'une hypothèse affichée (indice de ciel, réglable dans les paramètres de la centrale). Les constats sont des "
+       "dépend d'une hypothèse affichée (indice de ciel, réglable dans la page « Fiche de la centrale »). Les constats sont des "
        "aides à la décision : ceux marqués « confiance moyenne » doivent être confirmés sur site ou par l'export 5 minutes (SOC).")

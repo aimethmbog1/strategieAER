@@ -45,12 +45,15 @@ MENU = {
     ],
     "Analyse de performance des centrales": [
         P("40_", "Import et qualité des données", "🧪"),
+        P("48_", "Fiche de la centrale", "🪪"),
         P("41_", "Synthèse et diagnostic", "🩺"),
         P("42_", "Production PV", "🌞"),
         P("43_", "Stockage et conversion", "🔋"),
+        P("49_", "Autonomie et heure d'extinction", "🌙"),
         P("44_", "Bilan énergétique et consommation", "⚖️"),
         P("45_", "Alarmes et exploitation", "🚨"),
         P("46_", "Explorateur de données", "🔎"),
+        P("50_", "Comparaison des centrales", "🏁"),
         P("47_", "Rapport et exports", "📑"),
     ],
     "Data Center FM800": [

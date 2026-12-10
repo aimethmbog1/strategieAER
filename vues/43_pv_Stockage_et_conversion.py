@@ -40,7 +40,7 @@ U.rangee([
             "pertes hors consommation propre", U.BLUE, "calculé"),
     U.carte("Amplitude journalière max", U.fr(amp_max, 1, "kWh"), "énergie nette stockée en un jour (borne basse de la capacité utile)", U.BLUE, "calculé"),
     U.carte("Cycles équivalents", U.fr(k.get("cycles_equivalents"), 0) if site.batterie_kwh else "—",
-            f"{U.fr(k.get('cycles_par_jour'), 2)} par jour" if site.batterie_kwh else "capacité à saisir dans les paramètres", U.BLUE, "calculé"),
+            f"{U.fr(k.get('cycles_par_jour'), 2)} par jour" if site.batterie_kwh else "capacité à saisir dans la fiche de la centrale", U.BLUE, "calculé"),
     U.carte("Pointe de décharge AC", U.fr(k.get("pcs_out_max_h"), 2, "kW"), "moyenne horaire", U.COULEURS["pcs_out"], "mesuré"),
     U.carte("Pointe de charge AC", U.fr(k.get("pcs_in_max_h"), 2, "kW"), "moyenne horaire", U.COULEURS["pcs_in"], "mesuré"),
 ], 6)

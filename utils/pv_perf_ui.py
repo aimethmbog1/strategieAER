@@ -106,13 +106,31 @@ def csv(df: pd.DataFrame) -> bytes:
 # ----------------------------------------------------------------------------------------- référentiel des sites
 @st.cache_data(show_spinner=False)
 def referentiel_sites() -> pd.DataFrame:
+    """Référentiel des 499 centrales : feuille « Données sites » du classeur principal (phase, arrondissement,
+    coordonnées), complétée par les fichiers CSV du dossier data/."""
+    cols = ["nom", "phase", "region", "departement", "arrondissement", "puissance_kwc", "lat", "lon", "antenne"]
+    try:
+        x = pd.read_excel(RACINE / "data.xlsx", sheet_name="Données sites")
+        x = x.rename(columns={"Phase": "phase", "Nom du site": "nom", "Région": "region", "Département": "departement",
+                              "Arrondissement": "arrondissement", "Puissance (kWc)": "puissance_kwc", "Latitude (N)": "lat",
+                              "Longitude (E)": "lon", "Antenne proposée": "antenne"})
+        x = x[[c for c in cols if c in x.columns]].dropna(subset=["nom"])
+    except Exception:  # noqa: BLE001
+        x = pd.DataFrame(columns=cols)
     try:
         p = pd.read_csv(RACINE / "data" / "puissances_sites_aer.csv")
-        s = pd.read_csv(RACINE / "data" / "sites_officiels_aer.csv")
-        r = s.merge(p, on="nom", how="outer")
-        return r.sort_values("nom").reset_index(drop=True)
+        s_ = pd.read_csv(RACINE / "data" / "sites_officiels_aer.csv")
+        c = s_.merge(p, on="nom", how="outer")
+        c = c[~c["nom"].isin(x["nom"])]
+        x = pd.concat([x, c], ignore_index=True)
     except Exception:  # noqa: BLE001
-        return pd.DataFrame(columns=["nom", "region", "departement", "antenne", "puissance_kwc"])
+        pass
+    for c in cols:
+        if c not in x.columns:
+            x[c] = None
+    x["lat"] = pd.to_numeric(x["lat"], errors="coerce")
+    x["lon"] = pd.to_numeric(x["lon"], errors="coerce")
+    return x[cols].drop_duplicates("nom").sort_values("nom").reset_index(drop=True)
 
 
 def _normaliser(nom: str) -> str:
@@ -209,8 +227,85 @@ class Contexte:
         return self.memo("constats", P.diagnostic, self.exp, self.H, self.site)
 
 
+PHASES = ["", "Phase 1", "Phase 2", "Phase 3", "Phase 4", "Autre"]
+
+
+def _v(d: dict, c: str, defaut):
+    v = d.get(c, defaut)
+    if v is None or (isinstance(v, float) and np.isnan(v)) or str(v) in ("", "nan", "None", "NaT"):
+        return defaut
+    return v
+
+
+def _champs_fiche(zone, k: str, d: dict, complet: bool = True) -> dict:
+    """Champs de la fiche de la centrale (dépôt et paramètres). `d` : valeurs initiales."""
+    out = {}
+    zone.markdown("**📍 Localisation**")
+    c1, c2, c3 = zone.columns(3)
+    regions = list(P.COORD_REGIONS)
+    r0 = _v(d, "region", None)
+    out["region"] = c1.selectbox("Région", regions, index=regions.index(r0) if r0 in regions else None, placeholder="Choisir",
+                                 key=f"{k}_region")
+    out["departement"] = c2.text_input("Département", str(_v(d, "departement", "")), key=f"{k}_dep")
+    out["arrondissement"] = c3.text_input("Arrondissement", str(_v(d, "arrondissement", "")), key=f"{k}_arr")
+    if complet:
+        c1, c2 = zone.columns(2)
+        lat0, lon0 = P.COORD_REGIONS.get(out["region"] or "Centre", (4.0, 11.5))
+        out["lat"] = c1.number_input("Latitude (°N)", -5.0, 15.0, float(_v(d, "lat", lat0)), 0.0001, format="%.4f", key=f"{k}_lat")
+        out["lon"] = c2.number_input("Longitude (°E)", 5.0, 20.0, float(_v(d, "lon", lon0)), 0.0001, format="%.4f", key=f"{k}_lon")
+    zone.markdown("**🏗️ Programme**")
+    c1, c2, c3 = zone.columns(3)
+    ph0 = str(_v(d, "phase", ""))
+    out["phase"] = c1.selectbox("Phase", PHASES, index=PHASES.index(ph0) if ph0 in PHASES else 0, key=f"{k}_phase")
+    out["tranche"] = c2.text_input("Tranche", str(_v(d, "tranche", "")), key=f"{k}_tranche")
+    dm = _v(d, "date_mes", None)
+    try:
+        dm = pd.Timestamp(dm).date() if dm else None
+    except (ValueError, TypeError):
+        dm = None
+    v = c3.date_input("Date de mise en service", value=dm, format="DD/MM/YYYY", key=f"{k}_mes",
+                      help="Date du procès-verbal de réception. Laissez vide si inconnue : l'application en propose une "
+                           "estimation tirée de l'export (page « Fiche de la centrale »).")
+    out["date_mes"] = v.isoformat() if v else ""
+    zone.markdown("**🏠 Abonnés**")
+    c1, c2, c3 = zone.columns(3)
+    out["menages"] = int(c1.number_input("Ménages raccordés", 0, 100000, int(float(_v(d, "menages", 0))), 1, key=f"{k}_men",
+                                         help="Un compteur par ménage."))
+    out["puissance_compteur_w"] = c2.number_input("Puissance par compteur (W)", 50.0, 10000.0,
+                                                  float(_v(d, "puissance_compteur_w", 400.0)), 50.0, key=f"{k}_pw")
+    out["tarif_fcfa"] = c3.number_input("Prix moyen du kWh (FCFA)", 0.0, 1000.0, float(_v(d, "tarif_fcfa", 0.0)), 1.0,
+                                        key=f"{k}_tarif", help="0 = non renseigné : les montants ne sont pas calculés.")
+    zone.markdown("**⚡ Équipements**")
+    c1, c2, c3, c4 = zone.columns(4)
+    out["pc_kwc"] = c1.number_input("Puissance crête (kWc)", 0.0, 5000.0, float(_v(d, "pc_kwc", 0.0)), 0.1, key=f"{k}_pc")
+    out["pac_kw"] = c2.number_input("Onduleurs PV (kW AC)", 0.0, 5000.0, float(_v(d, "pac_kw", 0.0)), 1.0, key=f"{k}_pac")
+    out["pcs_kw"] = c3.number_input("PCS (kW)", 0.0, 5000.0, float(_v(d, "pcs_kw", 0.0)), 1.0, key=f"{k}_pcs")
+    out["batterie_kwh"] = c4.number_input("Batterie (kWh nominaux)", 0.0, 50000.0, float(_v(d, "batterie_kwh", 0.0)), 1.0,
+                                          key=f"{k}_bat", help="0 = inconnue : l'autonomie utilise alors une borne basse observée.")
+    if complet:
+        c1, c2 = zone.columns(2)
+        out["soc_min"] = c1.slider("SOC de fin de décharge (coupure)", 0.0, 0.5, float(_v(d, "soc_min", 0.10)), 0.01, key=f"{k}_socmin")
+        out["soc_max"] = c2.slider("SOC de fin de charge", 0.5, 1.0, float(_v(d, "soc_max", 0.92)), 0.01, key=f"{k}_socmax")
+        zone.markdown("**🧮 Hypothèses de calcul**")
+        c1, c2, c3 = zone.columns(3)
+        out["productible_ref"] = c1.number_input("Productible de référence (kWh/kWc/j)", 0.0, 8.0, float(_v(d, "productible_ref", 0.0)),
+                                                 0.05, key=f"{k}_prod", help="PVGIS ou étude. 0 = non renseigné.")
+        out["indice_ciel"] = c2.slider("Indice de ciel (réel / ciel clair)", 0.30, 0.95, float(_v(d, "indice_ciel", 0.60)), 0.05, key=f"{k}_ind")
+        out["pr_ref"] = c3.slider("Ratio de performance de référence", 0.60, 0.90, float(_v(d, "pr_ref", 0.80)), 0.01, key=f"{k}_pr")
+    return out
+
+
+def _valeurs_referentiel(ligne: pd.DataFrame) -> dict:
+    if ligne is None or ligne.empty:
+        return {}
+    r = ligne.iloc[0]
+    return {"region": r.get("region"), "departement": r.get("departement"), "arrondissement": r.get("arrondissement"),
+            "phase": r.get("phase"), "pc_kwc": r.get("puissance_kwc"), "lat": r.get("lat"), "lon": r.get("lon")}
+
+
 def _depot(zone, cle: str = "pvp_depot"):
-    """Zone de dépôt d'un nouvel export : la localité est saisie par l'utilisateur, puis rapprochée du référentiel AER."""
+    """Zone de dépôt d'un nouvel export : la localité et la fiche sont saisies par l'utilisateur, avec préremplissage
+    depuis le référentiel AER quand la localité y figure."""
     ref = referentiel_sites()
     f = zone.file_uploader("Export SmartLogger (archive HistoryData .zip)", type=["zip"], key=cle,
                            help="SmartLogger › Maintenance › Exporter les données : l'archive contient perfmg_hour.csv, "
@@ -234,8 +329,8 @@ def _depot(zone, cle: str = "pvp_depot"):
         if len(exact):
             ligne = exact.head(1)
             nom_libre = str(ligne["nom"].iloc[0])  # orthographe officielle du référentiel
-            zone.caption(f"Trouvée dans le référentiel AER : {fr(ligne['puissance_kwc'].iloc[0], 1, 'kWc')} · "
-                         f"région {ligne['region'].iloc[0]} · {ligne['antenne'].iloc[0]}. Valeurs modifiables ensuite.")
+            zone.caption(f"Trouvée dans le référentiel AER ({ligne['antenne'].iloc[0] or '—'}) : la fiche est préremplie, "
+                         "vérifiez et complétez-la.")
         else:
             import difflib
             proches = difflib.get_close_matches(cible, ref["nom"].dropna().map(_normaliser).tolist(), n=5, cutoff=0.75)
@@ -248,27 +343,29 @@ def _depot(zone, cle: str = "pvp_depot"):
                 ligne = ref[ref["nom"] == choix].head(1)
                 nom_libre = choix
             else:
-                zone.caption("Localité hors référentiel : indiquez sa puissance crête et sa région.")
-    pc_saisie, region_saisie = 0.0, None
-    if nom_libre and ligne.empty:
-        c1, c2 = zone.columns(2)
-        pc_saisie = c1.number_input("Puissance crête (kWc)", 0.0, 5000.0, 0.0, 0.1, key=f"{cle}_pc")
-        regions = list(P.COORD_REGIONS)
-        region_saisie = c2.selectbox("Région", regions, index=None, placeholder="Choisir", key=f"{cle}_region")
+                zone.caption("Localité hors référentiel : complétez la fiche.")
+    if not nom_libre:
+        return
+    cons = P.consignes_batterie(exp.journal)
+    d0 = _valeurs_referentiel(ligne)
+    if cons.get("fin_de_charge"):
+        d0["soc_max"] = cons["fin_de_charge"]
+    if cons.get("seuil_bas_probable"):
+        d0["soc_min"] = cons["seuil_bas_probable"]
+    with zone.container(border=True):
+        fiche = _champs_fiche(st, f"{cle}_{_normaliser(nom_libre)}", d0, complet=False)
     if zone.button("Ajouter à la bibliothèque et analyser", type="primary", key=f"{cle}_ok", width="stretch"):
-        if not nom_libre:
-            zone.warning("Saisissez la localité de la centrale.")
-            return
-        if ligne.empty and region_saisie is None:
-            zone.warning("Choisissez la région de la localité (elle sert au calcul de l'ensoleillement théorique).")
+        if not fiche["region"]:
+            zone.warning("Choisissez la région (elle sert aussi au calcul de l'ensoleillement théorique).")
             return
         cle_f = f"{nom_libre} — {f.name}"
         _bibliotheque()[cle_f] = contenu
-        pc_ref = float(ligne["puissance_kwc"].iloc[0]) if len(ligne) and pd.notna(ligne["puissance_kwc"].iloc[0]) else pc_saisie
-        params = {"fichier": cle_f, "site": nom_libre, "pc_kwc": pc_ref,
-                  "region": (ligne["region"].iloc[0] if len(ligne) and pd.notna(ligne["region"].iloc[0]) else region_saisie)}
+        params = {"fichier": cle_f, "site": nom_libre, **fiche,
+                  "lat": d0.get("lat") if d0.get("lat") is not None and not pd.isna(d0.get("lat")) else P.COORD_REGIONS[fiche["region"]][0],
+                  "lon": d0.get("lon") if d0.get("lon") is not None and not pd.isna(d0.get("lon")) else P.COORD_REGIONS[fiche["region"]][1],
+                  "soc_min": d0.get("soc_min", 0.10), "soc_max": d0.get("soc_max", 0.92)}
         sp = _parametres_sites()
-        sp = pd.concat([sp[sp["fichier"] != cle_f], pd.DataFrame([params])], ignore_index=True)
+        sp = pd.concat([sp[sp["fichier"] != cle_f], pd.DataFrame([params]).astype(str)], ignore_index=True)
         st.session_state["pvp_sites"] = sp
         st.session_state["pvp_fichier"] = cle_f
         for k in [k for k in st.session_state if k.startswith("pvp_p_")]:
@@ -280,37 +377,50 @@ def _depot(zone, cle: str = "pvp_depot"):
         st.rerun()
 
 
-def _parametres_site(fichier: str, exp: P.Export) -> P.Site:
+def fiche_courante(fichier: str) -> dict:
     sp = _parametres_sites()
     ligne = sp[sp["fichier"] == fichier]
-    g = (lambda c, d: (ligne[c].iloc[0] if len(ligne) and c in ligne and pd.notna(ligne[c].iloc[0]) and str(ligne[c].iloc[0]) not in ("", "nan") else d))
-    region0 = str(g("region", "Centre"))
-    with st.sidebar.expander("⚙️ Paramètres de la centrale", expanded=False):
-        nom = st.text_input("Nom", value=str(g("site", fichier.split(" — ")[0])), key="pvp_p_nom")
-        pc = st.number_input("Puissance crête Pc (kWc)", 0.0, 5000.0, float(g("pc_kwc", 0.0)), 0.1, key="pvp_p_pc",
-                             help="Référentiel AER par défaut. 0 = inconnue : les indicateurs ramenés au kWc sont alors masqués.")
-        pac = st.number_input("Puissance AC des onduleurs PV (kW)", 0.0, 5000.0, float(g("pac_kw", 0.0)), 1.0, key="pvp_p_pac",
-                              help="Plaque signalétique (ex. SUN2000-50KTL = 50 kW). 0 = inconnue.")
-        pcs = st.number_input("Puissance du PCS (kW)", 0.0, 5000.0, float(g("pcs_kw", 0.0)), 1.0, key="pvp_p_pcs")
-        bat = st.number_input("Capacité du stockage (kWh)", 0.0, 50000.0, float(g("batterie_kwh", 0.0)), 1.0, key="pvp_p_bat",
-                              help="Capacité nominale. 0 = inconnue : cycles et autonomie ne sont pas calculés.")
-        regions = list(P.COORD_REGIONS)
-        region = st.selectbox("Région (latitude du modèle ciel clair)", regions,
-                              index=regions.index(region0) if region0 in regions else 1, key="pvp_p_region")
-        prod = st.number_input("Productible de référence (kWh/kWc/j)", 0.0, 8.0, float(g("productible_ref", 0.0)), 0.05,
-                               key="pvp_p_prod", help="Valeur PVGIS ou étude du site. 0 = non renseigné (aucune valeur n'est inventée).")
-        ind = st.slider("Indice de ciel (réel / ciel clair)", 0.30, 0.95, float(g("indice_ciel", 0.60)), 0.05, key="pvp_p_ind",
-                        help="Hypothèse pour estimer l'énergie PV non valorisée. 0,60 : valeur prudente pour le sud forestier.")
-        pr = st.slider("Ratio de performance de référence", 0.60, 0.90, float(g("pr_ref", 0.80)), 0.01, key="pvp_p_pr")
-        if st.button("Enregistrer ces paramètres", key="pvp_p_save", width="stretch"):
-            sp = _parametres_sites()
-            row = {"fichier": fichier, "site": nom, "pc_kwc": pc, "pac_kw": pac, "pcs_kw": pcs, "batterie_kwh": bat,
-                   "region": region, "productible_ref": prod, "indice_ciel": ind, "pr_ref": pr}
-            st.session_state["pvp_sites"] = pd.concat([sp[sp["fichier"] != fichier], pd.DataFrame([row])], ignore_index=True)
-            st.toast("Paramètres enregistrés." if _enregistrer_bibliotheque() else "Paramètres gardés pour cette session.")
-    lat, lon = P.COORD_REGIONS.get(region, (4.0, 11.5))
-    return P.Site(nom=nom, pc_kwc=pc, pac_kw=pac, pcs_kw=pcs, batterie_kwh=bat, lat=lat, lon=lon,
-                  productible_ref=prod, indice_ciel=ind, pr_ref=pr)
+    return {c: ligne[c].iloc[0] for c in ligne.columns} if len(ligne) else {}
+
+
+def _site_depuis(d: dict, fichier: str) -> P.Site:
+    reg = str(_v(d, "region", "Centre"))
+    lat0, lon0 = P.COORD_REGIONS.get(reg, (4.0, 11.5))
+    f = lambda c, x: float(_v(d, c, x))  # noqa: E731
+    return P.Site(nom=str(_v(d, "site", fichier.split(" — ")[0])), pc_kwc=f("pc_kwc", 0), pac_kw=f("pac_kw", 0),
+                  pcs_kw=f("pcs_kw", 0), batterie_kwh=f("batterie_kwh", 0), lat=f("lat", lat0), lon=f("lon", lon0),
+                  productible_ref=f("productible_ref", 0), indice_ciel=f("indice_ciel", 0.6), pr_ref=f("pr_ref", 0.8),
+                  region=reg, departement=str(_v(d, "departement", "")), arrondissement=str(_v(d, "arrondissement", "")),
+                  phase=str(_v(d, "phase", "")), tranche=str(_v(d, "tranche", "")), menages=int(f("menages", 0)),
+                  puissance_compteur_w=f("puissance_compteur_w", 400), date_mes=str(_v(d, "date_mes", "")),
+                  soc_min=f("soc_min", 0.10), soc_max=f("soc_max", 0.92), tarif_fcfa=f("tarif_fcfa", 0))
+
+
+def _parametres_site(fichier: str, exp: P.Export) -> P.Site:  # noqa: ARG001
+    return _site_depuis(fiche_courante(fichier), fichier)
+
+
+def editeur_fiche(ctx) -> None:
+    """Formulaire complet de la fiche (page « Fiche de la centrale »). Enregistre puis relance la page."""
+    d = fiche_courante(ctx.fichier)
+    if not d.get("soc_max") or str(d.get("soc_max")) in ("", "nan"):
+        cons = P.consignes_batterie(ctx.exp.journal)
+        if cons.get("fin_de_charge"):
+            d["soc_max"] = cons["fin_de_charge"]
+        if cons.get("seuil_bas_probable"):
+            d["soc_min"] = cons["seuil_bas_probable"]
+    with st.form("pvp_fiche_form", border=True):
+        nom = st.text_input("Localité", str(_v(d, "site", ctx.fichier.split(" — ")[0])), key="pvp_p_nom")
+        fiche = _champs_fiche(st, "pvp_p", d, complet=True)
+        ok = st.form_submit_button("💾 Enregistrer la fiche", type="primary", width="stretch")
+    if ok:
+        sp = _parametres_sites()
+        row = {**{k: v for k, v in d.items() if k not in fiche}, "fichier": ctx.fichier, "site": nom, **fiche}
+        st.session_state["pvp_sites"] = pd.concat([sp[sp["fichier"] != ctx.fichier], pd.DataFrame([row]).astype(str)],
+                                                  ignore_index=True)
+        st.session_state.pop("pvp_memo", None)
+        st.toast("Fiche enregistrée dans la base." if _enregistrer_bibliotheque() else "Fiche gardée pour cette session.", icon="✅")
+        st.rerun()
 
 
 def _periode(exp: P.Export) -> tuple[date, date]:
@@ -375,8 +485,7 @@ def contexte(titre: str, sous_titre: str = "", icone: str = "☀️") -> Context
     site = _parametres_site(fichier, exp)
     a, b = _periode(exp)
     H = P.filtrer(exp.H, a, b)
-    cle = f"{empreinte(contenu)}|{a}|{b}|{site.pc_kwc}|{site.pac_kw}|{site.pcs_kw}|{site.batterie_kwh}|{site.lat}|" \
-          f"{site.productible_ref}|{site.indice_ciel}|{site.pr_ref}"
+    cle = f"{empreinte(contenu)}|{a}|{b}|" + "|".join(str(v) for v in site.__dict__.values())
     ctx = Contexte(exp=exp, site=site, H=H, Htout=exp.H, debut=a, fin=b, fichier=fichier, cle=cle)
     bandeau(ctx)
     if H.empty:
@@ -389,7 +498,11 @@ def bandeau(ctx: Contexte):
     k = ctx.kpi if not ctx.H.empty else {}
     s = ctx.site
     der = ctx.exp.H[P.cles(ctx.exp.H)].dropna(how="all").index.max() if P.cles(ctx.exp.H) else None
-    puces = [f"<b>{s.nom or '—'}</b>", f"Pc {fr(s.pc_kwc, 1, 'kWc')}" if s.pc_connue else "Pc non renseignée",
+    loc = " · ".join(x for x in (s.arrondissement, s.departement, s.region) if x)
+    prog = " · ".join(x for x in (s.phase, f"tranche {s.tranche}" if s.tranche else "") if x)
+    puces = [f"<b>{s.nom or '—'}</b>"] + ([loc] if loc else []) + ([prog] if prog else []) + [
+             f"Pc {fr(s.pc_kwc, 1, 'kWc')}" if s.pc_connue else "Pc non renseignée",
+             f"{s.menages} ménages" if s.menages else "ménages non renseignés",
              f"Période {date_fr(ctx.debut)} → {date_fr(ctx.fin)}",
              f"{k.get('jours_complets', 0)} jour(s) complet(s) / {k.get('jours', 0)}",
              f"Couverture {pct(k.get('couverture'), 0)}", f"Dernière donnée {date_fr(der, True)}"]
@@ -399,12 +512,17 @@ def bandeau(ctx: Contexte):
         + "".join(f"<span style='background:rgba(255,255,255,.10);color:#fff;border-radius:999px;padding:.18rem .7rem;"
                   f"font-size:.82rem'>{p}</span>" for p in puces) + "</div>", unsafe_allow_html=True)
     if not s.pc_connue:
-        st.warning("Puissance crête non renseignée : ouvrez « Paramètres de la centrale » dans le menu latéral.")
+        st.warning("Puissance crête non renseignée : complétez la page « Fiche de la centrale ».")
 
 
 AIDE = """
 - **Import et qualité** : inventaire des fichiers et appareils, couverture heure par heure, trous, contrôles de
   cohérence entre fichiers horaire/journalier/mensuel/annuel et bilans physiques.
+- **Fiche de la centrale** : localisation, phase et tranche, ménages raccordés, date de mise en service (saisie et
+  indices tirés de l'export), dates probables de nouveaux branchements, capacité d'accueil, gains et pertes.
+- **Autonomie et extinction** : énergie disponible à 17 h, heure d'extinction si le PV s'arrête, scénarios
+  (nouveaux ménages, croissance), nuits à risque.
+- **Comparaison des centrales** : indicateurs côte à côte de tous les exports chargés.
 - **Synthèse et diagnostic** : indicateurs clés et constats automatiques, chacun avec ses preuves, son niveau de
   confiance et l'action recommandée.
 - **Production PV** : productible, facteur de charge, pointes, profils, cartes de chaleur, détection des heures où le
