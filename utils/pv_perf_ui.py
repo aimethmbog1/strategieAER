@@ -104,33 +104,104 @@ def csv(df: pd.DataFrame) -> bytes:
 
 
 # ----------------------------------------------------------------------------------------- référentiel des sites
-@st.cache_data(show_spinner=False)
-def referentiel_sites() -> pd.DataFrame:
-    """Référentiel des 499 centrales : feuille « Données sites » du classeur principal (phase, arrondissement,
-    coordonnées), complétée par les fichiers CSV du dossier data/."""
-    cols = ["nom", "phase", "region", "departement", "arrondissement", "puissance_kwc", "lat", "lon", "antenne"]
+COLS_REF = ["nom", "phase", "numero", "region", "departement", "arrondissement", "puissance_kwc", "lat", "lon", "antenne",
+            "distance_km", "site_id", "libelle"]
+
+
+def _octets_classeur() -> bytes | None:
+    """Le même classeur que la page « Parc solaire » : celui de la session, sinon celui de la base, sinon le classeur
+    par défaut de l'application."""
+    if st.session_state.get("file_bytes"):
+        return st.session_state["file_bytes"]
     try:
-        x = pd.read_excel(RACINE / "data.xlsx", sheet_name="Données sites")
-        x = x.rename(columns={"Phase": "phase", "Nom du site": "nom", "Région": "region", "Département": "departement",
-                              "Arrondissement": "arrondissement", "Puissance (kWc)": "puissance_kwc", "Latitude (N)": "lat",
-                              "Longitude (E)": "lon", "Antenne proposée": "antenne"})
-        x = x[[c for c in cols if c in x.columns]].dropna(subset=["nom"])
+        from .storage import charger_fichiers
+        f = charger_fichiers("classeur_principal")
+        if f:
+            return f[0]["contenu"]
     except Exception:  # noqa: BLE001
-        x = pd.DataFrame(columns=cols)
+        pass
+    p = RACINE / "data.xlsx"
+    return p.read_bytes() if p.exists() else None
+
+
+@st.cache_data(show_spinner=False, max_entries=4)
+def _sites_du_classeur(octets: bytes) -> pd.DataFrame:
+    from .data import load_workbook_data
+    from .maintenance import referentiel_sites as _ref
+    d = load_workbook_data(octets)
+    if d.sites is None or d.sites.empty:
+        return pd.DataFrame(columns=COLS_REF)
+    x = _ref(d.sites)
+    x = x.rename(columns={"Phase": "phase", "N°": "numero", "Nom du site": "nom", "Région": "region", "Département": "departement",
+                          "Arrondissement": "arrondissement", "Puissance (kWc)": "puissance_kwc", "Latitude (N)": "lat",
+                          "Longitude (E)": "lon", "Antenne proposée": "antenne", "Distance au centre antenne (km)": "distance_km"})
+    for c in COLS_REF:
+        if c not in x.columns:
+            x[c] = None
+    x["lat"] = pd.to_numeric(x["lat"], errors="coerce")
+    x["lon"] = pd.to_numeric(x["lon"], errors="coerce")
+    return x[COLS_REF].dropna(subset=["nom"]).reset_index(drop=True)
+
+
+def _etats_fonctionnement(ref: pd.DataFrame) -> pd.Series:
+    """État de fonctionnement affiché dans « Parc solaire » (journal de maintenance + suivi de la maintenance)."""
+    if "pvp_etats" not in st.session_state:
+        try:
+            from .gmao_ui import classes_sites
+            r = ref.rename(columns={"nom": "Nom du site"})
+            c = classes_sites(r)
+            st.session_state["pvp_etats"] = c if c is not None else pd.Series(dtype=object)
+        except Exception:  # noqa: BLE001
+            st.session_state["pvp_etats"] = pd.Series(dtype=object)
+    return st.session_state["pvp_etats"]
+
+
+def referentiel_sites() -> pd.DataFrame:
+    """Référentiel des centrales tel qu'affiché dans la page « Parc solaire » (classeur principal), complété par les
+    fichiers CSV du dossier data/ pour les centrales absentes du classeur."""
+    octets = _octets_classeur()
+    x = _sites_du_classeur(octets) if octets else pd.DataFrame(columns=COLS_REF)
     try:
         p = pd.read_csv(RACINE / "data" / "puissances_sites_aer.csv")
         s_ = pd.read_csv(RACINE / "data" / "sites_officiels_aer.csv")
         c = s_.merge(p, on="nom", how="outer")
         c = c[~c["nom"].isin(x["nom"])]
-        x = pd.concat([x, c], ignore_index=True)
+        if len(c):
+            c["site_id"] = c["nom"]
+            c["libelle"] = c["nom"] + " (" + c["region"].fillna("—").astype(str) + ")"
+            x = pd.concat([x, c], ignore_index=True)
     except Exception:  # noqa: BLE001
         pass
-    for c in cols:
+    for c in COLS_REF:
         if c not in x.columns:
             x[c] = None
-    x["lat"] = pd.to_numeric(x["lat"], errors="coerce")
-    x["lon"] = pd.to_numeric(x["lon"], errors="coerce")
-    return x[cols].drop_duplicates("nom").sort_values("nom").reset_index(drop=True)
+    x = x[COLS_REF].copy()
+    et = _etats_fonctionnement(x)
+    x["etat"] = x["site_id"].map(et) if len(et) else None
+    return x.sort_values("nom").reset_index(drop=True)
+
+
+def carte_parc_solaire(ligne: pd.DataFrame, zone=st) -> None:
+    """Affiche les informations de la centrale issues de la page « Parc solaire »."""
+    if ligne is None or ligne.empty:
+        return
+    r = ligne.iloc[0]
+    v = lambda c: (r.get(c) if r.get(c) is not None and not (isinstance(r.get(c), float) and np.isnan(r.get(c))) and str(r.get(c)) not in ("", "nan", "None") else None)  # noqa: E731
+    num = v("numero")
+    num = (str(int(float(num))) if num is not None and str(num).replace(".0", "").isdigit() else num)
+    items = [("Phase", v("phase")), ("N°", num), ("Région", v("region")), ("Département", v("departement")),
+             ("Arrondissement", v("arrondissement")),
+             ("Puissance", fr(float(v("puissance_kwc")), 1, "kWc") if v("puissance_kwc") is not None else None),
+             ("Coordonnées", f"{fr(v('lat'), 4)} °N · {fr(v('lon'), 4)} °E" if v("lat") is not None else None),
+             ("Antenne", v("antenne")),
+             ("Distance à l'antenne", fr(float(v("distance_km")), 0, "km") if v("distance_km") is not None else None),
+             ("État de fonctionnement", v("etat") or "non renseigné")]
+    cellules = "".join(f"<div><div style='font-size:.68rem;color:#5A6270;text-transform:uppercase;font-weight:700'>{a}</div>"
+                       f"<div style='font-weight:700;color:#0F1F33'>{b or '—'}</div></div>" for a, b in items)
+    zone.markdown(f"<div style='border:1px solid #CFE3D6;background:#F0FDF4;border-radius:12px;padding:.7rem .9rem;margin:.3rem 0 .6rem 0'>"
+                  f"<div style='font-weight:800;color:#14532D;margin-bottom:.4rem'>🛰️ Informations de la page « Parc solaire »</div>"
+                  f"<div style='display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:.5rem .9rem'>{cellules}</div></div>",
+                  unsafe_allow_html=True)
 
 
 def _normaliser(nom: str) -> str:
@@ -194,6 +265,8 @@ def liste_centrales() -> list[str]:
 
 
 def _libelle_centrale(cle: str) -> str:
+    if "(" in cle and " — " not in cle:  # homonyme : « Nom (Phase, Région) »
+        return cle
     d = fiche_courante(cle)
     return str(_v(d, "site", cle.split(" — ")[0]))
 
@@ -217,7 +290,12 @@ def centrale_existante(nom: str) -> str | None:
     """Clé de la centrale déjà enregistrée sous ce nom (accents, casse et tirets ignorés), sinon None."""
     cible = _normaliser(nom)
     for k in liste_centrales():
-        if _normaliser(_libelle_centrale(k)) == cible or _normaliser(k.split(" — ")[0]) == cible:
+        if _normaliser(k) == cible:
+            return k
+    if "(" in nom:  # homonyme : seule la clé complète (nom + phase + région) fait foi
+        return None
+    for k in liste_centrales():
+        if "(" not in k and (_normaliser(_libelle_centrale(k)) == cible or _normaliser(k.split(" — ")[0]) == cible):
             return k
     return None
 
@@ -461,14 +539,20 @@ def _depot(zone, cle: str = "pvp_depot"):
     nom_libre = zone.text_input("Localité", key=f"{cle}_nom", placeholder="ex. Meyo Biboulou",
                                 help="Saisissez le nom de la localité. L'export ne l'indique pas : rien n'est deviné.").strip()
     ligne = pd.DataFrame()
+    nom_cle = None
     if nom_libre:
         cible = _normaliser(nom_libre)
         exact = ref[ref["nom"].map(_normaliser) == cible]
+        if len(exact) > 1:  # homonymes dans le parc (même nom, phases ou régions différentes)
+            lib_ = zone.radio("Plusieurs centrales portent ce nom dans le parc : laquelle ?", exact["libelle"].tolist(),
+                              key=f"{cle}_homonyme")
+            exact = exact[exact["libelle"] == lib_]
+            nom_cle = lib_  # la clé d'enregistrement distingue les homonymes
         if len(exact):
             ligne = exact.head(1)
             nom_libre = str(ligne["nom"].iloc[0])  # orthographe officielle du référentiel
-            zone.caption(f"Trouvée dans le référentiel AER ({ligne['antenne'].iloc[0] or '—'}) : la fiche est préremplie, "
-                         "vérifiez et complétez-la.")
+            carte_parc_solaire(ligne, zone)
+            zone.caption("La fiche ci-dessous est préremplie avec ces informations : vérifiez et complétez-la.")
         else:
             import difflib
             proches = difflib.get_close_matches(cible, ref["nom"].dropna().map(_normaliser).tolist(), n=5, cutoff=0.75)
@@ -480,11 +564,12 @@ def _depot(zone, cle: str = "pvp_depot"):
             if choix != "Garder la saisie telle quelle":
                 ligne = ref[ref["nom"] == choix].head(1)
                 nom_libre = choix
+                carte_parc_solaire(ligne, zone)
             else:
                 zone.caption("Localité hors référentiel : complétez la fiche.")
     if not nom_libre:
         return
-    existante = centrale_existante(nom_libre)
+    existante = centrale_existante(nom_cle or nom_libre)
     cons = P.consignes_batterie(exp.journal)
     if existante:
         d0 = fiche_courante(existante)
@@ -517,7 +602,7 @@ def _depot(zone, cle: str = "pvp_depot"):
         if not fiche["region"]:
             zone.warning("Choisissez la région (elle sert aussi au calcul de l'ensoleillement théorique).")
             return
-        cle_f = existante or nom_libre
+        cle_f = existante or nom_cle or nom_libre
         champs = {"site": nom_libre, **fiche}
         if not existante:
             champs.update({

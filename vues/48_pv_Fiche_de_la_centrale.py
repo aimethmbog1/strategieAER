@@ -47,9 +47,12 @@ with t1:
                       if cons.get("seuil_bas_probable") else "") + ". Ces valeurs préremplissent la fenêtre de SOC.")
         ref = U.referentiel_sites()
         r = ref[ref["nom"].map(U._normaliser) == U._normaliser(site.nom)]
+        if len(r) > 1 and site.phase:
+            r = r[r["phase"].astype(str) == site.phase] if (r["phase"].astype(str) == site.phase).any() else r
         if len(r):
-            st.caption(f"Référentiel AER : {r['phase'].iloc[0] or '—'} · {r['arrondissement'].iloc[0] or '—'} · "
-                       f"{U.fr(r['puissance_kwc'].iloc[0], 1, 'kWc')} · {r['antenne'].iloc[0] or '—'}.")
+            U.carte_parc_solaire(r.head(1))
+        else:
+            st.caption("Centrale absente du classeur de la page « Parc solaire ».")
 
 with t2:
     section_title("Date de mise en service : saisie et indices tirés de l'export")
