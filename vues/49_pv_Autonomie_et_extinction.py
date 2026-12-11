@@ -4,6 +4,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+from utils import pv_logs as PL
 from utils import pv_perf as P
 from utils import pv_perf_ui as U
 from utils.ui import PAGE_ICON, inject_base_style, section_title
@@ -26,7 +27,7 @@ with st.container(border=True):
     h_arret = c1.slider("Le PV cesse de produire à", 12, 20, 17, 1, format="%d h", key="pvp_aut_h")
     jours = c2.select_slider("Profil de consommation : derniers", [7, 14, 30, 60], value=14, format_func=lambda j: f"{j} jours",
                              key="pvp_aut_j")
-    base = P.autonomie(Ht, site, jours_profil=jours, heure_arret_pv=h_arret)
+    base = P.autonomie(Ht, site, jours_profil=jours, heure_arret_pv=h_arret, mesures=ctx.mesures)
     soc_obs = base.get("soc_observe")
     mode = c3.radio("Énergie dans la batterie à cet instant", ["Estimée d'après les données", "Batterie pleine", "Valeur choisie"],
                     key="pvp_aut_mode")
@@ -50,12 +51,16 @@ depart = {"Estimée d'après les données": None, "Batterie pleine": 1.0, "Valeu
 if n0 > 0:
     site = P.Site(**{**site.__dict__, "menages": n0})
 au = P.autonomie(Ht, site, jours_profil=jours, soc_depart=depart, heure_arret_pv=h_arret,
-                 abonnes=n_sim if n0 > 0 else None)
+                 abonnes=n_sim if n0 > 0 else None, mesures=ctx.mesures)
 if not au or np.isnan(au["capacite_utile_kwh"]):
     st.error("Capacité de la batterie inconnue et aucune borne observable.")
     st.stop()
 
-if site.batterie_kwh <= 0:
+if ctx.mesures and ctx.mesures.get("cap100_kwh"):
+    st.success(f"Capacité et état de charge **mesurés** dans les journaux 5 minutes : {U.fr(ctx.mesures['cap100_kwh'], 1)} kWh pour 100 % "
+               f"de SOC ({ctx.mesures.get('source', '')}) ; SOC à 17 h médian {U.fr(ctx.mesures.get('soc17_median'), 0)} %. "
+               "Détail nuit par nuit dans la page « Journaux 5 minutes ».")
+elif site.batterie_kwh <= 0:
     st.warning(f"Capacité de la batterie non saisie : le calcul utilise une **borne basse** observée ({U.fr(au['capacite_utile_kwh'], 1)} kWh, "
                "plus grande énergie stockée en un jour). L'autonomie réelle est donc probablement **plus longue**. Saisissez la capacité "
                "nominale dans la page « Fiche de la centrale ».")
@@ -71,11 +76,12 @@ U.rangee([
             f"reprise du PV vers {au['heure_reprise_pv']} h · marge {U.fr(au['marge_au_matin_kwh'], 1)} kWh",
             U.GREEN if au["tient_la_nuit"] else U.RED, "estimé"),
     U.carte(f"Énergie disponible à {h_arret} h", U.fr(au["energie_depart_kwh"], 1, "kWh"),
-            f"SOC ≈ {U.pct(soc_abs, 0)} ({U.pct(au['soc_depart'], 0)} de la fenêtre utile)", U.BLUE, "estimé"),
+            f"SOC ≈ {U.pct(soc_abs, 0)} ({U.pct(au['soc_depart'], 0)} de la fenêtre utile) · {au.get('source_soc17', '')}", U.BLUE,
+            "mesuré" if au.get("soc17_mesure_pct") is not None and mode == "Estimée d'après les données" else "estimé"),
     U.carte("Besoin de la nuit", U.fr(au["besoin_nuit_dc_kwh"], 1, "kWh"), f"de {h_arret} h à {au['heure_reprise_pv']} h, côté batterie", U.NAVY, "calculé"),
     U.carte("Autonomie batterie pleine", U.fr(au["autonomie_pleine_h"], 1, "h"), f"≈ {U.fr(au['autonomie_sans_soleil_j'], 2)} jour(s) sans soleil", U.BLUE, "estimé"),
     U.carte("Capacité utile", U.fr(au["capacite_utile_kwh"], 1, "kWh"), au["source_capacite"], U.GREY,
-            "calculé" if site.batterie_kwh else "estimé"),
+            "mesuré" if ctx.mesures and ctx.mesures.get("cap100_kwh") else ("calculé" if site.batterie_kwh else "estimé")),
 ], 6)
 if n0 > 0:
     U.rangee([
@@ -93,10 +99,14 @@ t1, t2, t3, t4 = st.tabs(["🌙 Décharge heure par heure", "🧪 Scénarios", "
 with t1:
     section_title(f"Énergie restante dans la batterie si le PV s'arrête à {h_arret} h")
     f = go.Figure()
-    scen = {"Batterie pleine": 1.0, "Estimée (médiane des jours pleins)": au["soc_observe"] if not np.isnan(au["soc_observe"]) else None}
+    lib_med = "Mesurée (SOC à 17 h médian)" if au.get("soc17_mesure_pct") is not None else "Estimée (médiane des jours pleins)"
+    scen = {"Batterie pleine": 1.0, lib_med: au["soc_observe"] if not np.isnan(au["soc_observe"]) else None}
     s17 = au["soc_17h"]
     if len(s17) and s17["pleine"].any():
         scen["Prudente (minimum observé)"] = float(s17["soc_fenetre"].min())
+    if ctx.mesures and ctx.mesures.get("soc17_min") == ctx.mesures.get("soc17_min"):
+        scen["Prudente (minimum observé)"] = float(np.clip((ctx.mesures["soc17_min"] - site.soc_min * 100)
+                                                          / max((site.soc_max - site.soc_min) * 100, 5), 0, 1))
     if mode == "Valeur choisie":
         scen["Valeur choisie"] = soc_choisi
     couleurs = [U.GREEN, U.BLUE, U.AMBER, U.NAVY]
@@ -138,6 +148,13 @@ with t1:
         st.caption("Pertes de conversion à 0 : l'ajustement attribue la quasi-totalité des pertes du PCS à sa consommation "
                    "permanente (ligne du dessus), qui ne dépend pas de la charge.")
 
+if ctx.mesures and ctx.mesures.get("soc17_min") == ctx.mesures.get("soc17_min"):
+    soc_couvert = float(np.clip((ctx.mesures["soc17_min"] - site.soc_min * 100) / max((site.soc_max - site.soc_min) * 100, 5), 0, 1))
+elif len(s17) and s17["pleine"].any():
+    soc_couvert = float(s17["soc_fenetre"].min())
+else:
+    soc_couvert = 0.6
+
 with t2:
     section_title("Et si… ? Heure d'extinction selon les scénarios")
     c1, c2 = st.columns(2)
@@ -159,8 +176,8 @@ with t2:
             lignes.append((f"Dans {m} mois (tendance)", 0, float(pr["prevision"].iloc[m - 1] / Mc.iloc[-1])))
     res = []
     for nom, n_, fac in lignes:
-        for soc_nom, soc in (("batterie pleine", 1.0), ("après un jour couvert", float(s17["soc_fenetre"].min()) if len(s17) and s17["pleine"].any() else 0.6)):
-            a_ = P.autonomie(Ht, site, jours_profil=jours, soc_depart=soc, menages_en_plus=n_, facteur_charge=fac, heure_arret_pv=h_arret)
+        for soc_nom, soc in (("batterie pleine", 1.0), ("après un jour couvert", soc_couvert)):
+            a_ = P.autonomie(Ht, site, jours_profil=jours, soc_depart=soc, menages_en_plus=n_, facteur_charge=fac, heure_arret_pv=h_arret, mesures=ctx.mesures)
             res.append({"Scénario": nom, "Batterie à 17 h": soc_nom, "Consommation (kWh/j)": a_["profil"].sum(),
                         "Besoin de nuit (kWh)": a_["besoin_nuit_dc_kwh"],
                         "Extinction": (a_["heure_extinction"] or "> 72 h") + (f" (J+{a_['jour_extinction']})" if a_.get("jour_extinction") else ""),
@@ -170,13 +187,13 @@ with t2:
         "Consommation (kWh/j)": st.column_config.NumberColumn(format="%.1f"), "Besoin de nuit (kWh)": st.column_config.NumberColumn(format="%.1f"),
         "Autonomie (h)": st.column_config.NumberColumn(format="%.1f"), "Marge au matin (kWh)": st.column_config.NumberColumn(format="%.1f"),
         "Tient la nuit": st.column_config.CheckboxColumn()})
-    st.caption("« Après un jour couvert » : énergie à 17 h égale au minimum observé les jours où la batterie a été pleine "
-               "(ou 60 % de la fenêtre utile à défaut). Les nouveaux ménages sont supposés consommer comme les ménages actuels.")
+    st.caption("« Après un jour couvert » : énergie à 17 h égale au plus bas SOC à 17 h mesuré dans les journaux 5 minutes, sinon au "
+               "minimum estimé les jours où la batterie a été pleine (ou 60 % de la fenêtre utile à défaut). Les nouveaux ménages sont supposés consommer comme les ménages actuels.")
     if n0 > 0:
         section_title("Autonomie et heure d'extinction selon le nombre d'abonnés (batterie pleine à 17 h)")
         pas = max(1, n0 // 25)
         vals = list(range(max(pas, n0 // 4), n0 * 4 + 1, pas))
-        A = P.autonomie_selon_abonnes(Ht, site, vals, jours, 1.0, h_arret)
+        A = P.autonomie_selon_abonnes(Ht, site, vals, jours, 1.0, h_arret, ctx.mesures)
         if len(A):
             f = go.Figure()
             f.add_scatter(x=A["abonnes"], y=A["autonomie_h"], mode="lines", name="Autonomie (h)", line=dict(color=U.NAVY, width=3),
@@ -197,7 +214,20 @@ with t2:
                        "stockage restent celles tirées du fichier (ou de la fiche si la capacité nominale y est saisie).")
 
 with t3:
-    section_title("Nuits des 60 derniers jours : énergie à 17 h et ce que la nuit a réellement consommé")
+    if ctx.journaux is not None:
+        Nm = PL.nuits(ctx.T, 17, 7, site.soc_min * 100)
+        if len(Nm):
+            section_title("Nuits mesurées (journaux 5 minutes) : SOC à 17 h, au matin et minimum")
+            f = go.Figure()
+            f.add_scatter(x=Nm["nuit"], y=Nm["soc_soir"], name="SOC à 17 h", mode="lines+markers", line=dict(color=U.GREEN))
+            f.add_scatter(x=Nm["nuit"], y=Nm["soc_matin"], name="SOC à 7 h", mode="lines+markers", line=dict(color=U.BLUE))
+            f.add_scatter(x=Nm["nuit"], y=Nm["soc_min"], name="SOC minimum", mode="markers", marker=dict(color=U.RED, symbol="triangle-down"))
+            f.add_hline(y=site.soc_min * 100, line_color=U.RED, annotation_text="seuil de coupure")
+            f.update_layout(yaxis=dict(title="SOC (%)", range=[0, 100]))
+            st.plotly_chart(U.fig(f, 340), width="stretch")
+            st.caption(f"{len(Nm)} nuits mesurées ; {int((Nm['etat'] != 'marge suffisante').sum())} avec une marge faible ; minimum "
+                       f"{U.fr(Nm['soc_min'].min(), 0)} %. Vérification du modèle et prévision : page « Journaux 5 minutes ».")
+    section_title("Nuits des 60 derniers jours (export horaire) : énergie à 17 h et ce que la nuit a réellement consommé")
     s60 = P.soc_a_heure(Ht, site, h_arret, 60)
     nuits = []
     for d in s60["jour"]:

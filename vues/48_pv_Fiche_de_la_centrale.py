@@ -134,7 +134,7 @@ with t4:
                "compteurs : une valeur faible est normale (tous les foyers ne consomment pas leur maximum en même temps) et "
                "indique la marge réelle avant que le PCS ne soit saturé.")
         section_title("Capacité d'accueil de nouveaux ménages")
-        ca = ctx.memo("accueil", P.capacite_accueil, Ht, site)
+        ca = ctx.memo("accueil", P.capacite_accueil, Ht, site, ctx.mesures)
         if ca:
             lib = {"stockage": "Stockage de nuit", "energie_pv": "Énergie PV disponible", "pcs": "Puissance du PCS"}
             c1, c2 = st.columns([2, 3])

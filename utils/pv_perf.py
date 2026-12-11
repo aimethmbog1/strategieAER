@@ -1033,7 +1033,7 @@ def _fr_texte(t: str) -> str:
     return re.sub(r"Net\.(\d+),(\d+)", r"Net.\1.\2", t)
 
 
-def diagnostic(exp: Export, H: pd.DataFrame, site: Site) -> list[dict]:
+def diagnostic(exp: Export, H: pd.DataFrame, site: Site, mesures: dict | None = None) -> list[dict]:
     """Règles expertes : chaque constat porte ses preuves chiffrées, un niveau de confiance et une action."""
     R: list[dict] = []
     if H.empty:
@@ -1184,9 +1184,9 @@ def diagnostic(exp: Export, H: pd.DataFrame, site: Site) -> list[dict]:
                   "Journal grid_adjust_run_log.csv.", "Élevée",
                   "Rapprocher des interventions (mises à jour, paramétrages) ; si aucune intervention, vérifier l'alimentation du logger.")
     # 6. Autonomie et raccordements
-    au = autonomie(H, site)
+    au = autonomie(H, site, mesures=mesures)
     if au and not np.isnan(au.get("capacite_utile_kwh", np.nan)):
-        borne = site.batterie_kwh <= 0
+        borne = site.batterie_kwh <= 0 and not (mesures and mesures.get("cap100_kwh"))
         if not au["tient_la_nuit"]:
             ajout("Autonomie", "Critique", "La batterie ne tient pas la nuit",
                   f"Avec la consommation des 14 derniers jours, la batterie s'épuiserait vers {au['heure_extinction']} "
@@ -1217,7 +1217,7 @@ def diagnostic(exp: Export, H: pd.DataFrame, site: Site) -> list[dict]:
                   "Ces soirs-là, l'autonomie est inférieure à l'estimation « batterie pleine » : les nuits suivant un jour "
                   "couvert sont les plus exposées aux coupures.")
     if site.menages > 0:
-        ca = capacite_accueil(H, site)
+        ca = capacite_accueil(H, site, mesures)
         if ca:
             lib = {"stockage": "le stockage de nuit", "energie_pv": "l'énergie PV", "pcs": "la puissance du PCS"}
             n_sup = ca["menages_supplementaires"]
@@ -1541,10 +1541,14 @@ def indicateurs_menages(H: pd.DataFrame, site: Site) -> dict:
 
 
 # --------------------------------------------------------------------------------------------- autonomie
-def capacite_utile(H: pd.DataFrame, site: Site) -> tuple[float, str]:
-    """Énergie utile de la batterie (kWh, côté DC) entre la fin de charge et le seuil bas. Si la capacité nominale n'est
-    pas saisie, la plus grande énergie nette stockée en un jour sert de borne basse (la vraie valeur est supérieure)."""
+def capacite_utile(H: pd.DataFrame, site: Site, mesures: dict | None = None) -> tuple[float, str]:
+    """Énergie utile de la batterie (kWh, côté DC) entre la fin de charge et le seuil bas. Ordre de priorité :
+    1. capacité mesurée dans les journaux 5 minutes (BMS ou bilan énergie / SOC) × fenêtre de SOC ;
+    2. capacité nominale saisie dans la fiche × fenêtre de SOC ;
+    3. borne basse : plus grande énergie nette stockée en un jour dans l'export horaire."""
     fen = max(site.soc_max - site.soc_min, 0.05)
+    if mesures and mesures.get("cap100_kwh"):
+        return mesures["cap100_kwh"] * fen, mesures.get("source", "mesurée (journaux 5 min)") + " × fenêtre de SOC"
     if site.batterie_kwh > 0:
         return site.batterie_kwh * fen, "capacité nominale × fenêtre de SOC"
     soc = etat_charge_relatif(H)
@@ -1636,7 +1640,7 @@ def simuler_nuit(profil_kw: pd.Series, energie_depart: float, perte_fixe: float,
 
 def autonomie(H: pd.DataFrame, site: Site, jours_profil: int = 14, soc_depart: float | None = None,
               menages_en_plus: int = 0, facteur_charge: float = 1.0, heure_arret_pv: int = 17,
-              abonnes: int | None = None) -> dict:
+              abonnes: int | None = None, mesures: dict | None = None) -> dict:
     """Autonomie de la centrale et heure d'extinction prévue si le PV cesse de produire à `heure_arret_pv`.
 
     Deux sources : les données de l'export (profil de consommation, consommation propre du stockage, rendement du PCS,
@@ -1647,7 +1651,7 @@ def autonomie(H: pd.DataFrame, site: Site, jours_profil: int = 14, soc_depart: f
     out = {}
     if "conso" not in H.columns or not {"ess_ch", "ess_dis"} <= set(H.columns):
         return out
-    E, src = capacite_utile(H, site)
+    E, src = capacite_utile(H, site, mesures)
     fx = ajuster_pertes_fixes(H)
     a = fx.get("perte_fixe_kw", 0.0) if fx else 0.0
     rm = min(fx.get("rendement_marginal", 0.95), 1.0) if fx else 0.92
@@ -1658,6 +1662,11 @@ def autonomie(H: pd.DataFrame, site: Site, jours_profil: int = 14, soc_depart: f
         prof = prof * (1 + menages_en_plus / site.menages)
     s17 = soc_a_heure(H, site, heure_arret_pv)
     soc_obs = float(s17["soc_fenetre"].median()) if len(s17) and s17["pleine"].any() else np.nan
+    soc_mesure = None
+    if mesures and mesures.get("soc17_mesures") is not None and len(mesures["soc17_mesures"]) and heure_arret_pv == 17:
+        fen_pts = max((site.soc_max - site.soc_min) * 100, 5)
+        soc_mesure = float(mesures["soc17_median"])
+        soc_obs = float(np.clip((soc_mesure - site.soc_min * 100) / fen_pts, 0, 1.05))
     depart = soc_depart if soc_depart is not None else (soc_obs if not np.isnan(soc_obs) else 1.0)
     reprise = heure_reprise_pv(H)
     sim = simuler_nuit(prof, E * depart, a, rm, heure_arret_pv, reprise)
@@ -1668,7 +1677,8 @@ def autonomie(H: pd.DataFrame, site: Site, jours_profil: int = 14, soc_depart: f
         n_ab += menages_en_plus
     out.update({"abonnes": n_ab, "conso_par_abonne_j": (prof.sum() / n_ab) if n_ab else np.nan,
                 "capacite_utile_kwh": E, "source_capacite": src, "perte_fixe_kw": a, "rendement_pcs": rm,
-                "soc_depart": depart, "soc_observe": soc_obs, "jours_batterie_pleine": int(s17["pleine"].sum()) if len(s17) else 0,
+                "soc_depart": depart, "soc_observe": soc_obs, "soc17_mesure_pct": soc_mesure,
+                "source_soc17": "mesuré (journaux 5 min, médiane)" if soc_mesure is not None else "estimé (jours où la batterie a été pleine)", "jours_batterie_pleine": int(s17["pleine"].sum()) if len(s17) else 0,
                 "jours_analyses": len(s17), "energie_depart_kwh": E * depart, "heure_reprise_pv": reprise,
                 "besoin_journalier_dc_kwh": besoin_j, "besoin_nuit_dc_kwh": besoin_nuit,
                 "autonomie_sans_soleil_j": E / besoin_j if besoin_j else np.nan,
@@ -1678,9 +1688,9 @@ def autonomie(H: pd.DataFrame, site: Site, jours_profil: int = 14, soc_depart: f
 
 
 def autonomie_selon_abonnes(H: pd.DataFrame, site: Site, valeurs: list[int], jours_profil: int = 14,
-                            soc_depart: float = 1.0, heure_arret_pv: int = 17) -> pd.DataFrame:
+                            soc_depart: float = 1.0, heure_arret_pv: int = 17, mesures: dict | None = None) -> pd.DataFrame:
     """Autonomie et heure d'extinction pour une série de nombres d'abonnés (mêmes données, simulation directe)."""
-    base = autonomie(H, site, jours_profil=jours_profil, soc_depart=soc_depart, heure_arret_pv=heure_arret_pv)
+    base = autonomie(H, site, jours_profil=jours_profil, soc_depart=soc_depart, heure_arret_pv=heure_arret_pv, mesures=mesures)
     if not base or site.menages <= 0:
         return pd.DataFrame()
     lignes = []
@@ -1693,7 +1703,7 @@ def autonomie_selon_abonnes(H: pd.DataFrame, site: Site, valeurs: list[int], jou
     return pd.DataFrame(lignes)
 
 
-def capacite_accueil(H: pd.DataFrame, site: Site) -> dict:
+def capacite_accueil(H: pd.DataFrame, site: Site, mesures: dict | None = None) -> dict:
     """Nombre de ménages supplémentaires que la centrale pourrait desservir, par contrainte (ordre de grandeur).
 
     - Stockage (la nuit) : l'énergie utile doit couvrir la nuit (17 h → reprise du PV) avec une marge de 10 %.
@@ -1704,7 +1714,7 @@ def capacite_accueil(H: pd.DataFrame, site: Site) -> dict:
     if site.menages <= 0:
         return {}
     km = indicateurs_menages(H, site)
-    au = autonomie(H, site)
+    au = autonomie(H, site, mesures=mesures)
     if not au:
         return {}
     a, rm, E = au["perte_fixe_kw"], au["rendement_pcs"], au["capacite_utile_kwh"]

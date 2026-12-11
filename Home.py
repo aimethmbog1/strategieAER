@@ -46,6 +46,7 @@ MENU = {
     "Analyse de performance des centrales": [
         P("51_", "Centrales enregistrées", "🗂️"),
         P("40_", "Import et qualité des données", "🧪"),
+        P("52_", "Journaux 5 minutes", "⏱️"),
         P("48_", "Fiche de la centrale", "🪪"),
         P("41_", "Synthèse et diagnostic", "🩺"),
         P("42_", "Production PV", "🌞"),

@@ -384,3 +384,114 @@ def test_migration_ancien_registre(archive, monkeypatch):
     assert not at2.exception, [e.value for e in at2.exception]
     assert "Ancienne — x.zip" in at2.session_state["avant"] and at2.session_state["lu"]
     assert at2.session_state["ancien_vide"] and at2.session_state["nouveau"]
+
+
+# ============================================================================================ journaux 5 minutes
+def _journaux_synthetiques(jours: int = 12) -> list[tuple[str, bytes]]:
+    """5 archives .tar.gz au format Huawei : SOC qui monte jusqu'à 92 % puis PV arrêté, coupure chaque nuit à 02:05,
+    ventilateurs à l'arrêt, une entrée MPPT inutilisée, phase 1 plus chargée. Capacité réelle : 80 kWh pour 100 %."""
+    import tarfile
+    idx = pd.date_range("2026-11-01", periods=jours * 288, freq="5min")
+    soc, cap = 50.0, 80.0
+    rows = []
+    for t in idx:
+        h = t.hour + t.minute / 60
+        soleil = max(0.0, np.sin((h - 6) / 12 * np.pi)) if 6 <= h <= 18 else 0.0
+        charge = 1.0 + (1.5 if 18 <= h <= 22 else 0)
+        pv_pot = 30 * soleil
+        coupe = (t.hour == 2 and t.minute == 5)
+        if coupe:
+            pv, pbat, charge_r = 0.0, 0.0, 0.0
+        elif pv_pot > charge and soc < 92:
+            pv, pbat, charge_r = pv_pot, -(pv_pot - charge), charge
+        else:
+            pv, pbat, charge_r = 0.0, charge + 0.4, charge
+        soc = float(np.clip(soc - pbat * 5 / 60 / cap * 100, 5, 93))
+        rows.append((t, soc, pv, pbat, charge_r, coupe))
+    D = pd.DataFrame(rows, columns=["t", "soc", "pv", "pbat", "load", "coupe"]).set_index("t")
+    e_dch = (D["pbat"].clip(lower=0) * 5 / 60).cumsum() + 1000
+    e_ch = (-D["pbat"].clip(upper=0) * 5 / 60).cumsum() + 1200
+
+    def tgz(nom, entete, lignes):
+        txt = "\n".join(entete + lignes).encode("utf-8")
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+            ti = tarfile.TarInfo(nom); ti.size = len(txt); tf.addfile(ti, io.BytesIO(txt))
+        return (nom.replace(".csv", ".tar.gz"), buf.getvalue())
+    it = list(D.iloc[::-1].itertuples())
+    sl = tgz("1024A6299073_x.csv", ['"#SmartLogger SN:\t1024A6299073"', "#Time,DST,PF,Ppv_in(kW),P(kW),Q(kVar),Ppv_out(kW),Pload(kW),Pbat(kW),SOC(%)"],
+             [f"{r.Index:%Y-%m-%d %H:%M:%S},0,0.9,{r.pv:.3f},{r.load:.3f},1.2,{r.pv:.3f},-0.001,{r.pbat:.3f},{round(r.soc)}," for r in it])
+    pcs = tgz("6T2499037754_x.csv", ['"#SmartLogger SN:\t1024A6299073"', '"#PCS SN:\t6T2499037754"',
+                                     "#Time,DST,Uac1(V),Uac2(V),Uac3(V),Iac1(A),Iac2(A),Iac3(A),Status,Error,Temp(degC),cos(phi),Pac(kW),Qac(kVar),fac(Hz)"],
+              [f"{r.Index:%Y-%m-%d %H:%M:%S},0,{0 if r.coupe else 400},{0 if r.coupe else 400},{0 if r.coupe else 400},"
+               f"{0 if r.coupe else 6 + 2 * r.load},{0 if r.coupe else 4},{0 if r.coupe else 3},{1 if r.coupe else 515},0,40,0.8,{r.pbat:.3f},1.2,{0 if r.coupe else 50}," for r in it])
+    cmu = tgz("102498596542_x.csv", ['"#SmartLogger SN:\t1024A6299073"', '"#Cmu SN:\t102498596542"',
+                                     "#Time,DST,batCompTmp1(degC),batCompHumi1(%),dewPTemp(degC),soc(%),accumCharge(kWh),accumDischarge(kWh),chrgDischrgPwr(kW),ailChrgCap(kWh),ailDischrgCap(kWh),tcueFanSpeed1(RPM)"],
+              [f"{r.Index:%Y-%m-%d %H:%M:%S},0,{31 + (r.Index.hour % 8) * 0.5},{58},{23},{round(r.soc)},{e_ch[r.Index]:.2f},{e_dch[r.Index]:.2f},{-r.pbat:.3f},"
+               f"{(100 - r.soc) * 0.96:.3f},{r.soc * 0.96:.3f},{1200 + r.Index.minute * 10 if r.Index.hour == 3 else 0}," for r in it])
+    inv = tgz("ES24A0068241_x.csv", ['"#SmartLogger SN:\t1024A6299073"', '"#INV SN:\tES24A0068241"',
+                                     '#Time,DST,"\tUpv1(V)","\tUpv2(V)","\tUpv3(V)","\tUpv4(V)","\tIpv1(A)","\tIpv2(A)","\tIpv3(A)","\tIpv4(A)",Pac(kW),Pdc(kW),Temp(degC),InvEfficient(%),"\tMPPT1 Edc Total(kWh)","\tMPPT2 Edc Total(kWh)"'],
+              [f"{r.Index:%Y-%m-%d %H:%M:%S},0,{(760 if r.pv > 0 else (880 if 7 <= r.Index.hour <= 17 else 0))},{(760 if r.pv > 0 else (880 if 7 <= r.Index.hour <= 17 else 0))},0,0,"
+               f"{r.pv / 0.76 / 1:.2f},0,0,0,{r.pv:.3f},{r.pv / 0.975:.3f},45,97.5,{5000 + e_ch[r.Index]:.1f},0," for r in it])
+    dc = tgz("DCDC__x.csv", ['"#DCDC SN:\t"', "#Time,DST,Running status,ISO IR(megohm),Battery voltage(V),Battery current(A),Bus voltage(V),Bus current(A),Internal temperature(degC)"],
+             [f"{r.Index:%Y-%m-%d %H:%M:%S},0,512,4.9,{340 + 0.2 * r.soc - 0.17 * (r.pbat * 1000 / 355):.1f},{-r.pbat * 1000 / 355:.1f},715,1,45," for r in it])
+    return [sl, pcs, cmu, inv, dc]
+
+
+@pytest.fixture(scope="module")
+def journaux():
+    return _journaux_synthetiques()
+
+
+def test_journaux_lecture_et_analyses(journaux):
+    from utils import pv_logs as L
+    J = L.charger_journaux(journaux)
+    assert set(J.appareils) == {"logger", "pcs", "cmu", "onduleur", "dcdc"} and not J.avertissements
+    T = L.tableau_commun(J)
+    b = L.bridage_confirme(T, 90)
+    assert b["arret_plein"] > 0 and b["upv_median_arret"] > b["upv_median_production"]
+    cap = L.capacite_reelle(T)
+    assert cap["cap_bms_kwh"] == pytest.approx(96, abs=0.5)
+    assert cap["cap_bilan_kwh"] == pytest.approx(80, rel=0.08)          # capacité réelle de la batterie synthétique
+    m = L.mesures_pour_autonomie(T, "auto", 0.0, 1.0, 10)
+    assert m["choix"] == "bilan"                                        # le bilan reproduit mieux les nuits que le BMS
+    c = L.coupures(T)
+    assert c["recurrente"] and c["heure_modale"] == "02:05" and c["nombre"] >= 10
+    assert (c["evenements"]["cause_probable"] == "arrêt du PCS avec batterie disponible").all()
+    th = L.thermique(T)
+    assert th["part_ventil"] < 0.05 and th["t_moy"] > 30
+    ch = L.chaines(J)
+    assert ch["mppt_inactifs"] == ["MPPT2"]
+    ph = L.phases(T)
+    assert ph["desequilibre_median"] > 0.3 and max(ph["part_phase_max"], key=ph["part_phase_max"].get) == "pcs_i1"
+    N = L.nuits(T)
+    assert len(N) >= 10 and {"soc_soir", "soc_matin", "soc_min"} <= set(N.columns)
+    C, Li = L.liaisons(T)
+    assert len(Li) > 5 and any("ventilation inopérante" in a for a in L.liaisons_attendues_absentes(Li))
+    titres = {x["titre"] for x in L.diagnostic_journaux(J, T, SITE_COMPLET)}
+    assert {"Bridage du PV confirmé par l'état de charge", "Coupures courtes du réseau des abonnés à heure fixe",
+            "Armoire batterie chaude et ventilation presque à l'arrêt", "Entrée(s) MPPT jamais utilisée(s)",
+            "Capacité réelle de la batterie mesurée"} <= titres
+
+
+def test_autonomie_avec_mesures(exp, journaux):
+    from utils import pv_logs as L
+    T = L.tableau_commun(L.charger_journaux(journaux))
+    m = L.mesures_pour_autonomie(T, "bilan")
+    au = P.autonomie(exp.H, SITE_COMPLET, mesures=m)
+    assert au["capacite_utile_kwh"] == pytest.approx(m["cap100_kwh"] * (SITE_COMPLET.soc_max - SITE_COMPLET.soc_min))
+    assert au["soc17_mesure_pct"] == pytest.approx(m["soc17_median"]) and "journaux" in au["source_capacite"]
+
+
+def test_page_journaux(archive, journaux, monkeypatch):
+    from streamlit.testing.v1 import AppTest
+    monkeypatch.setenv("AER_AUTH_DISABLED", "1")
+    monkeypatch.chdir(RACINE)
+    for page in ("52_pv_Journaux_5_minutes.py", "49_pv_Autonomie_et_extinction.py", "41_pv_Synthese_et_diagnostic.py"):
+        at = AppTest.from_file(str(RACINE / "vues" / page), default_timeout=180)
+        at.session_state["pvp_lib"] = {"Test": archive}
+        at.session_state["pvp_logs"] = {"Test": journaux}
+        at.session_state["pvp_sites"] = pd.DataFrame([{"fichier": "Test", "site": "Test", "pc_kwc": 54, "region": "Sud", "menages": 100}]).astype(str)
+        at.run()
+        assert not at.exception, (page, [e.value for e in at.exception])
+        assert not at.error, (page, [e.value for e in at.error])

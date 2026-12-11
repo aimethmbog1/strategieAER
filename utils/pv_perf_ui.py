@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
+from . import pv_logs as PL
 from . import pv_perf as P
 from .data import AMBER, BLUE, GOLD, GREEN, GREY, NAVY, RED  # noqa: F401 (réexportés pour les pages : U.GREEN…)
 from .ui import plotly_base_layout
@@ -367,6 +368,65 @@ def enregistrer_centrale(cle: str, contenu: bytes | None, champs: dict, nom_fich
         return False
 
 
+# ----------------------------------------------------------------------------------------- journaux 5 minutes
+PREFIXE_LOGS = "pv_perf_logs_"
+
+
+def _registre_logs(cle: str) -> str:
+    return _registre_zip(cle).replace(PREFIXE_ZIP, PREFIXE_LOGS, 1)
+
+
+def journaux_fichiers(cle: str) -> list[tuple[str, bytes]]:
+    cache = st.session_state.setdefault("pvp_logs", {})
+    if cle not in cache:
+        try:
+            from .storage import charger_fichiers
+            cache[cle] = [(f["fichier"], f["contenu"]) for f in charger_fichiers(_registre_logs(cle))]
+        except Exception:  # noqa: BLE001
+            cache[cle] = []
+    return cache[cle]
+
+
+def enregistrer_journaux(cle: str, nouveaux: list[tuple[str, bytes]], remplacer: bool = False) -> bool:
+    """Ajoute des journaux d'appareil à la centrale (un fichier de même nom est remplacé), ou remplace tout le jeu."""
+    actuels = [] if remplacer else [f for f in journaux_fichiers(cle) if f[0] not in {n for n, _ in nouveaux}]
+    tous = actuels + list(nouveaux)
+    st.session_state.setdefault("pvp_logs", {})[cle] = tous
+    st.session_state.pop("pvp_memo", None)
+    J = _lire_journaux(_empreinte_logs(tous), tuple(tous))
+    enregistrer_centrale(cle, None, {"logs_fichiers": len(tous), "logs_debut": f"{J.debut:%Y-%m-%d}" if J.debut is not None else "",
+                                     "logs_fin": f"{J.fin:%Y-%m-%d %H:%M}" if J.fin is not None else ""})
+    try:
+        from .storage import enregistrer_fichiers
+        return bool(enregistrer_fichiers(_registre_logs(cle), [{"fichier": n, "contenu": c} for n, c in tous],
+                                         f"journaux 5 min — {_libelle_centrale(cle)}"))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def supprimer_journaux(cle: str) -> bool:
+    st.session_state.setdefault("pvp_logs", {})[cle] = []
+    st.session_state.pop("pvp_memo", None)
+    enregistrer_centrale(cle, None, {"logs_fichiers": 0, "logs_debut": "", "logs_fin": ""})
+    try:
+        from .storage import enregistrer_fichiers
+        return bool(enregistrer_fichiers(_registre_logs(cle), [], "journaux supprimés"))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _empreinte_logs(fichiers) -> str:
+    h = hashlib.sha1()
+    for n, c in fichiers:
+        h.update(n.encode()); h.update(hashlib.sha1(c).digest())
+    return h.hexdigest()[:16]
+
+
+@st.cache_data(show_spinner=False, max_entries=6)
+def _lire_journaux(empr: str, _fichiers: tuple) -> PL.Journaux:  # noqa: ARG001
+    return PL.charger_journaux(list(_fichiers))
+
+
 def supprimer_centrale(cle: str) -> bool:
     sp = _parametres_sites()
     st.session_state["pvp_sites"] = sp[sp["fichier"] != cle].reset_index(drop=True)
@@ -377,6 +437,8 @@ def supprimer_centrale(cle: str) -> bool:
     try:
         from .storage import enregistrer, enregistrer_fichiers
         ok = enregistrer_fichiers(_registre_zip(cle), [], "centrale supprimée")
+        enregistrer_fichiers(_registre_logs(cle), [], "centrale supprimée")
+        st.session_state.get("pvp_logs", {}).pop(cle, None)
         ok2 = enregistrer(CLE_SITES, st.session_state["pvp_sites"].astype(str), "centrale supprimée")
         if st.session_state.get("pvp_legacy") is not None:
             enregistrer_fichiers(CLE_ARCHIVES, [{"fichier": k, "contenu": _cache_archives()[k]}
@@ -423,6 +485,29 @@ class Contexte:
         return cache[k]
 
     @property
+    def journaux(self) -> PL.Journaux | None:
+        f = journaux_fichiers(self.fichier)
+        if not f:
+            return None
+        return _lire_journaux(_empreinte_logs(f), tuple(f))
+
+    @property
+    def T(self) -> pd.DataFrame:
+        """Table 5 minutes commune (tous les journaux), ou vide."""
+        J = self.journaux
+        return self.memo("T5", PL.tableau_commun, J) if J is not None else pd.DataFrame()
+
+    @property
+    def mesures(self) -> dict | None:
+        T = self.T
+        if T.empty:
+            return None
+        choix = st.session_state.get("pvp_choix_capacite", "auto")
+        fx = self.memo("pertes_fixes_tout", P.ajuster_pertes_fixes, self.Htout) or {}
+        return self.memo(f"mesures_{choix}", PL.mesures_pour_autonomie, T, choix, fx.get("perte_fixe_kw", 0.0),
+                         min(fx.get("rendement_marginal", 0.95), 1.0) if fx else 0.92, self.site.soc_min * 100)
+
+    @property
     def classes(self) -> pd.DataFrame:
         return self.memo("classes", P.classer_heures, self.H, self.site)
 
@@ -440,7 +525,21 @@ class Contexte:
 
     @property
     def constats(self) -> list[dict]:
-        return self.memo("constats", P.diagnostic, self.exp, self.H, self.site)
+        def calc():
+            base = P.diagnostic(self.exp, self.H, self.site, self.mesures)
+            J = self.journaux
+            if J is None:
+                return base
+            # constats confirmés ou remplacés par les mesures 5 minutes
+            remplaces = {"Onduleur PV à l'arrêt en plein jour"}
+            base = [c for c in base if c["titre"] not in remplaces]
+            for c in base:
+                if c["titre"] == "Alarmes répétitives à heure fixe":
+                    c["action"] += " Voir aussi le constat « Coupures courtes du réseau » : les journaux 5 minutes l'expliquent."
+            ordre = {g: i for i, g in enumerate(P.GRAVITES)}
+            return sorted(base + PL.diagnostic_journaux(J, self.T, self.site, self.exp.alarmes),
+                          key=lambda r: ordre.get(r["gravite"], 9))
+        return self.memo("constats", calc)
 
 
 PHASES = ["", "Phase 1", "Phase 2", "Phase 3", "Phase 4", "Autre"]
@@ -755,6 +854,11 @@ def bandeau(ctx: Contexte):
              f"Période {date_fr(ctx.debut)} → {date_fr(ctx.fin)}",
              f"{k.get('jours_complets', 0)} jour(s) complet(s) / {k.get('jours', 0)}",
              f"Couverture {pct(k.get('couverture'), 0)}", f"Dernière donnée {date_fr(der, True)}"]
+    fl = journaux_fichiers(ctx.fichier)
+    if fl:
+        J = ctx.journaux
+        puces.append(f"Journaux 5 min {date_fr(J.debut)} → {date_fr(J.fin)} ({len(J.appareils)} appareils)" if J is not None and J.debut is not None
+                     else "Journaux 5 min")
     st.markdown(
         "<div style='background:linear-gradient(90deg,#0B2545,#13315C);border-radius:12px;padding:.55rem .9rem;"
         "margin:.2rem 0 .8rem 0;display:flex;flex-wrap:wrap;gap:.4rem'>"
