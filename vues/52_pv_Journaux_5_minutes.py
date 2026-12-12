@@ -356,13 +356,18 @@ with t7:
             st.plotly_chart(U.fig(f, 340), width="stretch")
         with c2:
             section_title("Déséquilibre et cos φ selon la charge")
-            z = T[["p_charge_site", "desequilibre_i", "pcs_cosphi"]].dropna()
-            z = z.sample(min(5000, len(z)), random_state=1)
-            f = go.Figure()
-            f.add_scatter(x=z["p_charge_site"], y=z["desequilibre_i"], mode="markers", name="déséquilibre", marker=dict(size=4, color=U.NAVY, opacity=.4))
-            f.add_scatter(x=z["p_charge_site"], y=z["pcs_cosphi"].abs(), mode="markers", name="cos φ", marker=dict(size=4, color=U.AMBER, opacity=.4))
-            f.update_layout(xaxis_title="consommation du site (kW)", yaxis=dict(tickformat=".0%"))
-            st.plotly_chart(U.fig(f, 340), width="stretch")
+            if not {"p_charge_site", "desequilibre_i"} <= set(T.columns):
+                st.info("Il faut aussi le journal du SmartLogger (consommation du site) pour ce graphique.")
+            else:
+                cols = ["p_charge_site", "desequilibre_i"] + (["pcs_cosphi"] if "pcs_cosphi" in T.columns else [])
+                z = T[cols].dropna()
+                z = z.sample(min(5000, len(z)), random_state=1) if len(z) else z
+                f = go.Figure()
+                f.add_scatter(x=z["p_charge_site"], y=z["desequilibre_i"], mode="markers", name="déséquilibre", marker=dict(size=4, color=U.NAVY, opacity=.4))
+                if "pcs_cosphi" in z:
+                    f.add_scatter(x=z["p_charge_site"], y=z["pcs_cosphi"].abs(), mode="markers", name="cos φ", marker=dict(size=4, color=U.AMBER, opacity=.4))
+                f.update_layout(xaxis_title="consommation du site (kW)", yaxis=dict(tickformat=".0%"))
+                st.plotly_chart(U.fig(f, 340), width="stretch")
         U.note("Les abonnés monophasés doivent être répartis sur les trois phases. Une phase qui porte durablement plus de courant "
                "limite la puissance utilisable du PCS et fait chuter la tension chez les abonnés de cette phase.")
 
