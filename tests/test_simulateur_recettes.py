@@ -63,6 +63,34 @@ def test_ajout_mensuel_reparti_au_prorata():
     assert p[p["mois_num"] == 2]["abonnes"].tolist() == [110, 330]
 
 
+def test_total_etale_et_effet():
+    cal = S.calendrier_total({"Phase 1": 30, "Phase 2": 0}, JAN, 3)
+    avec, sans = S.projeter(hyp(), JAN, 12, raccordements=cal), S.projeter(hyp(), JAN, 12)
+    assert avec[avec["Phase"] == "Phase 1"]["abonnes"].tolist()[:5] == [100, 110, 120, 130, 130]
+    e = S.effet_raccordements(avec, sans, 2027).set_index("Phase")
+    assert e.at["Phase 1", "Nouveaux raccordements"] == 30 and e.at["Phase 2", "Recettes ajoutées"] == 0
+    assert e.at["Total", "Recettes ajoutées"] == pytest.approx((10 + 20 + 30 * 9) * 1000)
+
+
+def test_programme_annuel():
+    cal = S.calendrier_annuel(pd.DataFrame({"Phase": ["Phase 1"], "2027": [120.0], "2028": [None]}))
+    p = S.projeter(hyp(), JAN, 24, raccordements=cal)
+    q = p[p["Phase"] == "Phase 1"]["abonnes"].tolist()
+    assert q[1] == 110 and q[12] == pytest.approx(220) and q[23] == pytest.approx(220)
+
+
+def test_raccordements_au_dela_du_plafond_signales():
+    p = S.projeter(hyp(**{"Plafond d'abonnés": [120.0, np.nan]}), JAN, 3, raccordements={("Phase 1", JAN): 50})
+    q = p[p["Phase"] == "Phase 1"]
+    assert q["abonnes"].tolist() == [100, 120, 120] and q["raccordes"].sum() == 20 and q["refuses"].sum() == 30
+
+
+def test_raccordements_avant_mise_en_service():
+    h = hyp(Abonnés=[100, 0], **{"Mise en service": [None, pd.Timestamp("2027-03-01")]})
+    p = S.projeter(h, JAN, 4, raccordements={("Phase 2", JAN): 50})
+    assert p[p["Phase"] == "Phase 2"]["recettes"].tolist() == [0, 0, 50_000, 50_000]
+
+
 def test_objectif():
     a = S.pour_atteindre(S.projeter(hyp(), JAN, 12), 2027, 9_600_000)
     assert a["prix"] == pytest.approx(2000) and a["abonnes"] == pytest.approx(800)
@@ -121,3 +149,19 @@ def test_page_suit_le_prix_saisi(monkeypatch):
     at.selectbox(key="sim_ref").set_value(3).run()  # changer la période remet le prix observé
     at.selectbox(key="sim_ref").set_value(12).run()
     assert not at.exception and at.number_input(key="sim_prix").value == 1271
+
+
+def test_page_raccordements_par_phase(monkeypatch):
+    monkeypatch.setenv("AER_AUTH_DISABLED", "1")
+    monkeypatch.chdir(RACINE)
+    at = AppTest.from_file(PAGE, default_timeout=180).run()
+    at.number_input(key="sim_racc_tot_Phase 3").set_value(1200.0).run()
+    assert not at.exception
+    v = {m.label: m.value for m in at.metric}
+    assert v["Nouveaux compteurs à fin 2031"] == "1 200" and float(v["Recettes ajoutées"].split()[0].replace(",", ".")) > 15
+    for m in ("annee", "mois", "total"):  # chaque mode s'affiche ; les saisies d'un autre mode ne s'additionnent pas
+        at.segmented_control(key="sim_racc_mode").set_value(m).run()
+        assert not at.exception, m
+        assert ("Recettes ajoutées" in {x.label for x in at.metric}) == (m == "total")
+    at.button[[b.label for b in at.button].index("↺ Revenir aux données du parc")].click().run()
+    assert not at.exception and at.number_input(key="sim_racc_tot_Phase 3").value == 0

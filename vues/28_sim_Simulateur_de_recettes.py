@@ -155,6 +155,7 @@ base = st.session_state[CLE_BASE].copy()
 base["Mise en service"] = pd.to_datetime(base["Mise en service"], errors="coerce")
 hyp = st.data_editor(
     base, key=f"sim_hyp_{st.session_state.get('_sim_version', 0)}", width="stretch", hide_index=True, num_rows="dynamic",
+    column_order=[c for c in S.COL_HYP if c != "Nouveaux abonnés/mois"],
     column_config={
         "Phase": st.column_config.TextColumn(required=True),
         "Abonnés": st.column_config.NumberColumn("Abonnés", min_value=0, step=1, format="localized"),
@@ -163,7 +164,6 @@ hyp = st.data_editor(
         "Part qui achète (%)": st.column_config.NumberColumn(
             "Achètent (%)", min_value=0.0, max_value=100.0, step=1.0,
             help="Laissez 100 si le prix est une moyenne sur tous les abonnés. Baissez-le seulement si le prix est une moyenne par acheteur."),
-        "Nouveaux abonnés/mois": st.column_config.NumberColumn("Nouveaux/mois", min_value=0.0, step=10.0),
         "Plafond d'abonnés": st.column_config.NumberColumn(
             "Plafond", min_value=0.0, step=100.0, format="localized",
             help="Par défaut : puissance de la phase ÷ 0,4 kW par abonné (hypothèse non validée). Vide = pas de plafond."),
@@ -176,6 +176,10 @@ b1, b2 = st.columns([1, 3])
 if b1.button("↺ Revenir aux données du parc", width="stretch"):
     st.session_state[CLE_BASE] = _depart()
     st.session_state["_sim_version"] = st.session_state.get("_sim_version", 0) + 1
+    for k in ("racc_total", "racc_annee", "racc_mois"):
+        memoriser(PAGE, k, {})
+    for k in [k for k in st.session_state if str(k).startswith(("sim_racc_tot_", "sim_racc_mois_", "_sim_racc_an_"))]:
+        del st.session_state[k]
     st.rerun()
 connu = hyp[hyp["Phase"].isin(parc["Phase"])].set_index("Phase")["Abonnés"]
 diff = [p for p, v in parc.set_index("Phase")["Abonnés"].items() if p in connu.index and S._num(connu[p]) != v]
@@ -183,6 +187,57 @@ rythme = S.rythme_clients(fiables)
 b2.caption((f"⚠️ Abonnés modifiés par rapport au parc enregistré : {', '.join(diff)}. " if diff else "")
            + f"Pour ajouter une phase future, remplissez la dernière ligne vide. Repère : le nombre de clients des relevés du "
              f"Data Center a augmenté d'environ {n_(rythme)} par mois sur un an, toutes phases confondues.")
+
+section_title("3. NOUVEAUX RACCORDEMENTS PAR PHASE")
+MODES = {"total": "Un total par phase", "annee": "Un programme par année", "mois": "Un rythme par mois"}
+noms = [str(p).strip() for p in hyp["Phase"].drop_duplicates() if str(p).strip() and p != S.NON_CLASSE]
+parc0 = {str(p).strip(): float(S._num(v)) for p, v in zip(hyp["Phase"], hyp["Abonnés"])}
+plaf0 = {str(p).strip(): S._num(v, np.nan) for p, v in zip(hyp["Phase"], hyp["Plafond d'abonnés"])}
+ancien = {str(p).strip(): float(S._num(v)) for p, v in zip(hyp["Phase"], hyp["Nouveaux abonnés/mois"])}  # réglages d'avant ce mode
+mode = st.segmented_control("Comment saisir les nouveaux compteurs ?", list(MODES), format_func=MODES.get,
+                            default=valeur(PAGE, "racc_mode", "mois" if any(ancien.values()) else "total"), key="sim_racc_mode") or "total"
+memoriser(PAGE, "racc_mode", mode)
+racc, rythmes = {}, {}
+
+
+def _champs(cle: str, aide: str, pas: float, defauts: dict) -> dict:
+    """Un champ de saisie par phase, avec le parc de départ et la place restante sous le plafond."""
+    out = {}
+    for i in range(0, len(noms), 4):
+        for col, ph in zip(st.columns(4), noms[i:i + 4]):
+            out[ph] = col.number_input(f"{ph} : {aide}", 0.0, 1_000_000.0, float(defauts.get(ph, 0.0)), pas, format="%.0f", key=f"{cle}_{ph}")
+            place = "" if pd.isna(plaf0[ph]) or plaf0[ph] <= 0 else f" · place restante : {n_(max(plaf0[ph] - parc0[ph], 0))}"
+            col.caption(f"Aujourd'hui : {n_(parc0[ph])}{place}")
+    return out
+
+
+if mode == "total":
+    totaux = _champs("sim_racc_tot", "compteurs à ajouter", 100.0, valeur(PAGE, "racc_total", {}) or {})
+    memoriser(PAGE, "racc_total", totaux)
+    o = st.columns(4)
+    moiss = [pd.Period(f"{an_debut}-01", "M") + k for k in range(12 * n_ans)]
+    m1 = o[0].selectbox("Premier mois de raccordement", moiss, format_func=lib_mois, key=f"sim_racc_debut_{an_debut}_{n_ans}")
+    duree = int(o[1].number_input("Étalés sur (mois)", 1, 120, int(valeur(PAGE, "racc_duree", 12)), 1, key="sim_racc_duree"))
+    memoriser(PAGE, "racc_duree", duree)
+    racc = S.calendrier_total(totaux, m1, duree)
+    if any(totaux.values()) and m1 + duree - 1 > moiss[-1]:
+        st.warning(f"Une partie des raccordements tombe après {lib_mois(moiss[-1])}, la fin de la simulation : elle n'est pas comptée.")
+elif mode == "annee":
+    st.caption("Nombre de compteurs à raccorder chaque année, réparti également sur ses 12 mois.")
+    ans = [str(an_debut + k) for k in range(n_ans)]
+    cle = f"_sim_racc_an_{'|'.join(noms)}_{ans[0]}_{ans[-1]}"
+    if cle not in st.session_state:
+        enr = valeur(PAGE, "racc_annee", {}) or {}
+        st.session_state[cle] = pd.DataFrame([{"Phase": ph, **{a: float(enr.get(f"{ph}|{a}", 0.0)) for a in ans}} for ph in noms])
+    prog = st.data_editor(st.session_state[cle], key=cle + "_ed", width="stretch", hide_index=True, disabled=["Phase"],
+                          column_config={a: st.column_config.NumberColumn(min_value=0.0, step=50.0, format="localized") for a in ans})
+    memoriser(PAGE, "racc_annee", {f"{r['Phase']}|{a}": float(S._num(r[a])) for _, r in prog.iterrows() for a in ans if S._num(r[a])})
+    racc = S.calendrier_annuel(prog)
+else:
+    rythmes = _champs("sim_racc_mois", "nouveaux par mois", 10.0, valeur(PAGE, "racc_mois", None) or ancien)
+    memoriser(PAGE, "racc_mois", rythmes)
+st.caption("Un compteur raccordé commence à rapporter le mois suivant. Il est supposé acheter autant que les anciens : "
+           "c'est une hypothèse, pas une mesure.")
 
 with st.expander("⚙️ Autres hypothèses : évolution du prix, départs, tarif, saisons"):
     o = st.columns(3)
@@ -204,21 +259,29 @@ with st.expander("⚙️ Autres hypothèses : évolution du prix, départs, tari
 # ----------------------------------------------------------------------------- calcul
 h = hyp.copy()
 h["Prix moyen (F/mois)"] = pd.to_numeric(h["Prix moyen (F/mois)"], errors="coerce").fillna(prix)
+h["Nouveaux abonnés/mois"] = [rythmes.get(str(p).strip(), 0.0) for p in h["Phase"]]  # seul le mode choisi compte
 coef = S.saisonnalite(fiables) if saison else np.ones(12)
 debut, n_mois = pd.Period(f"{an_debut}-01", "M"), 12 * n_ans
 commun = dict(evolution_prix=evo, departs=dep, coef_mois=coef, tarif=tarif, hausse_tarif=hausse,
               mois_tarif=pd.Period(d_tarif, "M"), baisse_conso=baisse)
-if h.empty or pd.to_numeric(h["Abonnés"], errors="coerce").fillna(0).sum() + pd.to_numeric(h["Nouveaux abonnés/mois"], errors="coerce").fillna(0).sum() == 0:
+if h.empty or pd.to_numeric(h["Abonnés"], errors="coerce").fillna(0).sum() + h["Nouveaux abonnés/mois"].sum() + sum(racc.values()) == 0:
     st.info("Saisissez au moins une phase avec des abonnés.")
     render_sidebar_footer("")
     st.stop()
+sans = S.projeter(h.assign(**{"Nouveaux abonnés/mois": 0.0}), debut, n_mois, **commun)
+commun["raccordements"] = racc
 sim = S.projeter(h, debut, n_mois, **commun)
+refus = sim.groupby("Phase", sort=False)["refuses"].sum()
+refus = refus[refus >= 0.5]
+if len(refus):
+    st.warning("Plafond atteint, compteurs non comptés : " + ", ".join(f"{p} ({n_(v)})" for p, v in refus.items())
+               + ". Le plafond vient de l'hypothèse de 0,4 kW par abonné ; modifiez ou videz la colonne « Plafond » si elle ne convient pas.")
 annees = sorted(sim["annee"].unique())
 for i, p in enumerate([p for p in sim["Phase"].unique() if p not in COULEURS]):
     COULEURS[p] = AUTRES[i % len(AUTRES)]
 
-t_phase, t_temps, t_scen, t_prev, t_cible, t_meth = st.tabs(
-    ["💰 Ce que produit chaque phase", "📅 Par mois et par année", "🔀 Scénarios", "📈 Prévision sur l'historique",
+t_phase, t_racc, t_temps, t_scen, t_prev, t_cible, t_meth = st.tabs(
+    ["💰 Ce que produit chaque phase", "🔌 Effet des raccordements", "📅 Par mois et par année", "🔀 Scénarios", "📈 Prévision sur l'historique",
      "🎯 Objectif et sensibilité", "ℹ️ Méthode et export"])
 
 # ------------------------------------------------------------------ par phase
@@ -250,9 +313,6 @@ with t_phase:
         fig.update_xaxes(title=None, type="category"); fig.update_yaxes(title=None)
         st.plotly_chart(fig_(fig, height=330), width="stretch")
     table(bilan)
-    satur = sim[sim["plafonne"] & (sim["mois_num"] == 12)].groupby("Phase")["annee"].min()
-    if len(satur) and h["Nouveaux abonnés/mois"].fillna(0).sum() > 0:
-        st.warning("Plafond d'abonnés atteint : " + ", ".join(f"{p} en {a}" for p, a in satur.items()) + ".")
 
     ventes = S.ventes_par_phase(charger("ventes_register"))
     with st.expander("🧾 Recettes réellement mesurées par phase", expanded=not ventes.empty):
@@ -264,6 +324,30 @@ with t_phase:
             table(ventes)
             st.caption("Pour utiliser ces prix, saisissez-les dans la colonne « Prix propre » et mettez dans « Achètent (%) » "
                        "la part d'abonnés qui achètent chaque mois.")
+
+# ------------------------------------------------------------------ effet des raccordements
+with t_racc:
+    nouveaux = sim["raccordes"].sum()
+    if nouveaux < 0.5:
+        st.info("Aucun nouveau raccordement saisi. Indiquez un nombre de compteurs par phase dans la partie 3, en haut de la page.")
+    else:
+        an_r = st.segmented_control("Année", annees, default=annees[-1], key="sim_an_racc") or annees[-1]
+        ef = S.effet_raccordements(sim, sans, an_r)
+        tot_r = ef.iloc[-1]
+        kpi_row([(f"Nouveaux compteurs à fin {an_r}", n_(tot_r["Nouveaux raccordements"]), None),
+                 (f"Recettes {an_r} sans raccordement", m_(tot_r["Recettes sans raccordement"]), None),
+                 (f"Recettes {an_r} avec raccordements", m_(tot_r["Recettes avec raccordements"]), None),
+                 ("Recettes ajoutées", m_(tot_r["Recettes ajoutées"]),
+                  f"+{pc(tot_r['Recettes ajoutées'] / tot_r['Recettes sans raccordement'])}" if tot_r["Recettes sans raccordement"] else None)])
+        gain = (sim.groupby(["annee", "Phase"], sort=False)["recettes"].sum() - sans.groupby(["annee", "Phase"], sort=False)["recettes"].sum()).reset_index()
+        gain = gain[gain["Phase"] != S.NON_CLASSE].assign(recettes=lambda d: d["recettes"] / 1e6)
+        fig = px.bar(gain, x="annee", y="recettes", color="Phase", color_discrete_map=COULEURS,
+                     title="Recettes ajoutées par les nouveaux raccordements (millions F CFA)")
+        fig.update_xaxes(title=None, type="category"); fig.update_yaxes(title=None)
+        st.plotly_chart(fig_(fig, height=340), width="stretch")
+        table(ef)
+        st.caption(f"Recettes ajoutées sur toute la période : **{m_(sim['recettes'].sum() - sans['recettes'].sum())}**. La première année "
+                   "rapporte moins, car les compteurs sont posés au fil des mois. Le coût des raccordements n'est pas déduit.")
 
 # ------------------------------------------------------------------ mois et années
 with t_temps:
@@ -286,7 +370,7 @@ with t_temps:
 
 # ------------------------------------------------------------------ scénarios
 with t_scen:
-    st.caption("Chaque scénario ajoute ses effets aux hypothèses ci-dessus. Les abonnés en plus sont répartis entre les phases "
+    st.caption("Chaque scénario ajoute ses effets aux hypothèses ci-dessus, nouveaux raccordements compris. Les abonnés en plus sont répartis entre les phases "
                "au prorata de leurs abonnés, dans la limite de leur plafond.")
     defaut = pd.DataFrame({"Scénario": ["Prudent", "Central", "Optimiste"],
                            "Abonnés en plus par mois": [0.0, float(round(rythme / 2, -1)), float(round(rythme, -1))],
@@ -435,6 +519,7 @@ with t_meth:
                                   "Changement de tarif", "Date du changement", "Baisse de consommation", "Saisons prises en compte"],
                       "Valeur": [prix, evo, dep, tarif, hausse, d_tarif.strftime("%d/%m/%Y"), baisse, "Oui" if saison else "Non"]}
                      ).to_excel(w, sheet_name="Réglages", index=False)
+        S.effet_raccordements(sim, sans, annees[-1]).round(0).to_excel(w, sheet_name=f"Raccordements à fin {annees[-1]}", index=False)
         S.par_annee(sim).round(0).reset_index().to_excel(w, sheet_name="Par année", index=False)
         pmx = S.par_mois(sim).round(0); pmx.insert(0, "Mois", [lib_mois(m) for m in pmx.index])
         pmx.to_excel(w, sheet_name="Par mois", index=False)

@@ -129,16 +129,20 @@ def rythme_clients(fiables: pd.DataFrame) -> float:
 # ----------------------------------------------------------------------------- projection
 def projeter(hyp: pd.DataFrame, debut: pd.Period, n_mois: int, *, evolution_prix: float = 0.0, departs: float = 0.0,
              coef_mois: np.ndarray | None = None, tarif: float = 100.0, hausse_tarif: float = 0.0,
-             mois_tarif: pd.Period | None = None, baisse_conso: float = 0.0, ajout_mensuel: float = 0.0) -> pd.DataFrame:
+             mois_tarif: pd.Period | None = None, baisse_conso: float = 0.0, ajout_mensuel: float = 0.0,
+             raccordements: dict[tuple[str, pd.Period], float] | None = None) -> pd.DataFrame:
     """Recettes simulées, une ligne par mois et par phase.
 
     evolution_prix, departs : par an (0,02 = 2 %). hausse_tarif, baisse_conso : appliqués à partir de mois_tarif.
     ajout_mensuel : abonnés supplémentaires par mois pour tout le parc, répartis au prorata des abonnés actuels.
+    raccordements : nouveaux compteurs programmés, {(phase, mois): nombre} (voir calendrier_total, calendrier_annuel).
+    Ce qui dépasserait le plafond d'une phase n'est pas ajouté ; le nombre écarté est rendu dans la colonne « refuses ».
     Les nouveaux abonnés d'un mois paient à partir du mois suivant ; le premier mois porte donc sur le parc de départ."""
     coef = np.ones(12) if coef_mois is None else np.asarray(coef_mois, float)
     h = hyp.copy()
     total0 = pd.to_numeric(h["Abonnés"], errors="coerce").fillna(0).sum()
     garde = (1 - departs) ** (1 / 12)
+    prog = raccordements or {}
     lignes = []
     for _, r in h.iterrows():
         if pd.isna(r["Phase"]) or not str(r["Phase"]).strip():
@@ -159,12 +163,43 @@ def projeter(hyp: pd.DataFrame, debut: pd.Period, n_mois: int, *, evolution_prix
                 prix *= (1 + hausse_tarif) * (1 - baisse_conso)
                 t = tarif * (1 + hausse_tarif)
             rec = n * part * prix * coef[m.month - 1] if actif else 0.0
+            # Avant la mise en service, seuls les raccordements programmés s'accumulent (ni rythme, ni départs).
+            reste = n * garde if actif else n
+            demande = (ajout if actif else 0.0) + float(prog.get((str(r["Phase"]).strip(), m), 0.0))
+            retenu = min(demande, max(plafond - reste, 0.0))
             lignes.append((m.to_timestamp(), m.year, m.month, str(r["Phase"]).strip(), n if actif else 0.0,
-                           n * part if actif else 0.0, prix, rec, rec / t if t else np.nan, bool(actif and n >= plafond)))
-            if actif:
-                n = min(n * garde + ajout, plafond)
+                           n * part if actif else 0.0, prix, rec, rec / t if t else np.nan, bool(actif and n >= plafond),
+                           retenu, demande - retenu))
+            n = reste + retenu
     return pd.DataFrame(lignes, columns=["mois", "annee", "mois_num", "Phase", "abonnes", "acheteurs", "prix", "recettes",
-                                         "energie_kwh", "plafonne"])
+                                         "energie_kwh", "plafonne", "raccordes", "refuses"])
+
+
+def calendrier_total(totaux: dict[str, float], premier: pd.Period, duree: int) -> dict[tuple[str, pd.Period], float]:
+    """Étale un total de raccordements par phase sur `duree` mois égaux à partir de `premier`."""
+    duree = max(int(duree), 1)
+    return {(ph, premier + k): float(n) / duree for ph, n in totaux.items() if _num(n) > 0 for k in range(duree)}
+
+
+def calendrier_annuel(table: pd.DataFrame) -> dict[tuple[str, pd.Period], float]:
+    """Programme par année (colonne Phase, puis une colonne par année) étalé sur les 12 mois de chaque année."""
+    cal = {}
+    for _, r in table.iterrows():
+        for c in table.columns:
+            if c != "Phase" and _num(r[c]) > 0:
+                for k in range(12):
+                    cal[(str(r["Phase"]).strip(), pd.Period(f"{int(c)}-01", "M") + k)] = float(r[c]) / 12
+    return cal
+
+
+def effet_raccordements(avec: pd.DataFrame, sans: pd.DataFrame, annee: int) -> pd.DataFrame:
+    """Par phase : compteurs ajoutés depuis le début, et recettes de l'année avec et sans les raccordements."""
+    g = avec[avec["annee"] <= annee].groupby("Phase", sort=False)
+    a, b = (x[x["annee"] == annee].groupby("Phase", sort=False)["recettes"].sum() for x in (avec, sans))
+    out = pd.DataFrame({"Compteurs au départ": g["abonnes"].first(), "Nouveaux raccordements": g["raccordes"].sum(),
+                        "Recettes sans raccordement": b, "Recettes avec raccordements": a, "Recettes ajoutées": a - b})
+    out.loc["Total"] = out.sum()
+    return out.rename_axis("Phase").reset_index()
 
 
 def _num(x, defaut=0.0):
