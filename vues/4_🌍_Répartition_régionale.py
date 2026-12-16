@@ -3,10 +3,28 @@ import streamlit as st
 
 from utils.data import NAVY, BLUE, GOLD, CATEGORICAL
 from utils.loader import get_data
+from utils.tri import classer, cle_alpha
 from utils.ui import PAGE_ICON, inject_base_style, section_title, plotly_base_layout, render_sidebar_footer
 
 st.set_page_config(page_title="Répartition régionale — AER", page_icon=PAGE_ICON, layout="wide")
 inject_base_style()
+
+ORIGINE = "Ordre du fichier"
+
+
+def options(colonne):
+    """Valeurs d'un filtre, de A à Z sans tenir compte des accents."""
+    return sorted(colonne.dropna().unique(), key=cle_alpha)
+
+
+def choix_tri(libelles: dict, cle: str):
+    """Affiche « Classer par » et le sens ; renvoie (colonne, de Z à A ?, emplacement de la légende)."""
+    c1, c2, c3 = st.columns([1, 1, 2], vertical_alignment="bottom")
+    tri = c1.selectbox("Classer par", [ORIGINE, *libelles], format_func=lambda c: libelles.get(c, c), key=cle)
+    sens = c2.segmented_control("Ordre alphabétique", ["A → Z", "Z → A"], default="A → Z", key=f"{cle}_sens",
+                                disabled=tri == ORIGINE)
+    return tri, sens == "Z → A", c3
+
 
 data = get_data()
 if data is None:
@@ -20,9 +38,9 @@ with tab1:
     rep = data.repartition
     if rep is not None and not rep.empty:
         c1, c2, c3 = st.columns(3)
-        f_antenne = c1.multiselect("Antenne", sorted(rep["Antenne proposée"].dropna().unique()), key="rep_antenne")
-        f_region = c2.multiselect("Région", sorted(rep["Région"].dropna().unique()), key="rep_region")
-        f_phase = c3.multiselect("Phase", sorted(rep["Phase"].dropna().unique()), key="rep_phase")
+        f_antenne = c1.multiselect("Antenne", options(rep["Antenne proposée"]), key="rep_antenne")
+        f_region = c2.multiselect("Région", options(rep["Région"]), key="rep_region")
+        f_phase = c3.multiselect("Phase", options(rep["Phase"]), key="rep_phase")
         view = rep.copy()
         if f_antenne:
             view = view[view["Antenne proposée"].isin(f_antenne)]
@@ -30,7 +48,12 @@ with tab1:
             view = view[view["Région"].isin(f_region)]
         if f_phase:
             view = view[view["Phase"].isin(f_phase)]
-        st.caption(f"{len(view)} site(s) sur {len(rep)}")
+        tri, inverse, info = choix_tri({"Nom du site": "Nom du site", "Antenne proposée": "Antenne", "Région": "Région",
+                                        "Département": "Département"}, "rep_tri")
+        if tri != ORIGINE:
+            view = classer(view, tri, puis="Nom du site", decroissant=inverse)
+        info.caption(f"{len(view)} site(s) sur {len(rep)}"
+                     + ("" if tri in (ORIGINE, "Nom du site") else " — à égalité, classés par nom de site"))
 
         c1, c2 = st.columns(2)
         with c1:
@@ -60,7 +83,7 @@ with tab2:
         st.caption("Tableau à deux niveaux : une ligne « sous-total région » suivie de ses lignes détail "
                    "par arrondissement. Les graphiques utilisent uniquement les sous-totaux région pour "
                    "éviter tout double comptage.")
-        f_region = st.multiselect("Région", sorted(syn["Région"].dropna().unique()), key="syn_region")
+        f_region = st.multiselect("Région", options(syn["Région"]), key="syn_region")
         view = syn.copy()
         if f_region:
             view = view[view["Région"].isin(f_region)]
@@ -86,6 +109,19 @@ with tab2:
                          title="Top 15 départements par nombre de sites (sélection courante)")
             fig = plotly_base_layout(fig, legend=False)
             st.plotly_chart(fig, width="stretch")
+
+        # Classement du tableau et du fichier. Par région, chaque sous-total reste en tête de ses lignes détail ; par département
+        # ou arrondissement, les régions se mélangent : les sous-totaux, qui n'auraient plus de sens, sont retirés.
+        tri, inverse, info = choix_tri({"Région": "Région", "Département": "Département", "Arrondissement": "Arrondissement"},
+                                       "syn_tri")
+        if tri == "Région":
+            view = classer(view, "Département", puis="Arrondissement")
+            view = view.iloc[(view["Niveau"] != "Sous-total région").to_numpy().argsort(kind="stable")]
+            view = classer(view, "Région", decroissant=inverse)
+            info.caption("Chaque sous-total reste en tête de sa région ; départements et arrondissements de A à Z.")
+        elif tri != ORIGINE:
+            view = classer(detail_level, tri, puis="Arrondissement" if tri == "Département" else "Département", decroissant=inverse)
+            info.caption("Lignes détail seulement : les sous-totaux par région sont retirés dans ce classement.")
 
         st.dataframe(view, width="stretch", hide_index=True, height=380)
         st.download_button("⬇️ Télécharger (CSV)", view.to_csv(index=False).encode("utf-8"),
