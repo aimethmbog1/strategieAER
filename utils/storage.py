@@ -49,6 +49,7 @@ REGISTRES = {
     "personnel_unassigned": "Personnel — non affecté (après mouvements)",
     "personnel_mouvements": "Personnel — mouvements",
     "personnel_signature": "Personnel — empreinte du classeur source",
+    "rh_organisation": "Personnel — organisation (agents, antennes, zones, équipes, affectations)",
     "paie_registre": "Masse salariale — registre de paie",
     "recr_profils": "Masse salariale — profils de recrutement",
     "budget_register": "Suivi budgétaire",

@@ -41,6 +41,8 @@ if det is None or det.empty or "Rattachée à" not in det.columns:
 #    retravaillées (demande explicite) : sunburst plutôt qu'icicle, police
 #    Outfit, teintes de marque.
 # =========================================================================
+st.info("👷 La nouvelle organisation (14 équipes, 8 antennes) se gère dans la page « Personnel, antennes et équipes ». Cette page décrit encore "
+        "l'ancienne : un mouvement enregistré ici ne modifie pas la nouvelle.")
 section_title("SIÈGE & ANTENNES — VUE HIÉRARCHIQUE (parc solaire, effectif recommandé)")
 
 SIEGE_LABEL = "AGENCE D'ÉLECTRIFICATION RURALE — Siège Yaoundé"
