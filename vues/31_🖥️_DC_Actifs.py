@@ -6,6 +6,7 @@ import streamlit as st
 from dc import analyse, depot, modele
 from dc.ui import (ROLES_GESTION, STYLE_BAIES, bandeau, colorer_severite, exiger_lecture, html_baie, initialiser,
                    legende_systemes, peut, style)
+from utils.tableau import tableau
 from utils.ui import PAGE_ICON, inject_base_style, kpi_row, render_sidebar_footer, section_title
 
 st.set_page_config(page_title="Data Center — registre des actifs — AER", page_icon=PAGE_ICON, layout="wide")
@@ -139,11 +140,11 @@ with t_fiche:
             pd.DataFrame(columns=["controle_id", "date", "statut", "valeur", "severite"]),
             left_on="id", right_on="controle_id", how="left").drop(columns=["id", "controle_id"])
         t["severite"] = t["severite"].fillna("—")
-        st.dataframe(t.rename(columns={"phase": "Phase", "point": "Contrôle", "frequence": "Fréquence", "grandeur": "Mesure",
-                                       "date": "Dernier relevé", "statut": "Statut", "valeur": "Valeur",
-                                       "severite": "Sévérité"}).style.map(colorer_severite, subset=["Sévérité"]),
-                     hide_index=True, width="stretch", height=360,
-                     column_config={"Dernier relevé": st.column_config.DatetimeColumn(format="DD/MM/YYYY HH:mm")})
+        tableau(t.rename(columns={"phase": "Phase", "point": "Contrôle", "frequence": "Fréquence", "grandeur": "Mesure",
+                                  "date": "Dernier relevé", "statut": "Statut", "valeur": "Valeur", "severite": "Sévérité"}),
+                "dca_ctl", f"Contrôles de l'équipement {code}", f"AER_DC_controles_{code}", filtres=["Phase", "Fréquence", "Sévérité"], hauteur=360,
+                tri=["Contrôle", "Phase", "Fréquence", "Sévérité"], style=lambda d: d.style.map(colorer_severite, subset=["Sévérité"]),
+                config={"Dernier relevé": st.column_config.DatetimeColumn(format="DD/MM/YYYY HH:mm")}, unite="contrôle(s)")
     aud = depot.journal_audit(2000)
     aud = aud[(aud["objet"] == "equipement") & (aud["objet_id"] == code)]
     if len(aud):
@@ -155,8 +156,8 @@ with t_manq:
     m = eq[eq["a_completer"].notna()][["code", "designation", "systeme", "criticite", "a_completer"]]
     st.caption("Informations absentes des documents analysés, à renseigner dans le registre. Elles conditionnent "
                "certaines alertes (ex. taux de charge de l'onduleur, qui nécessite sa puissance en kVA).")
-    st.dataframe(m.rename(columns={"code": "Code", "designation": "Désignation", "systeme": "Système",
-                                   "criticite": "Criticité", "a_completer": "À compléter"}),
-                 hide_index=True, width="stretch", height=480)
+    tableau(m.rename(columns={"code": "Code", "designation": "Désignation", "systeme": "Système", "criticite": "Criticité", "a_completer": "À compléter"}),
+            "dca_manq", "Informations à compléter — actifs du Data Center", "AER_DC_a_completer", filtres=["Système", "Criticité"], recherche=True,
+            tri=["Code", "Désignation", "Système", "Criticité"], hauteur=480, unite="équipement(s)")
 
 render_sidebar_footer("")

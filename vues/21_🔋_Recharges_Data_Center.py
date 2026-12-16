@@ -5,6 +5,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
+from utils.tableau import tableau
 from utils.data import NAVY, GOLD, GREY, GREEN, RED
 from utils.loader import get_data
 from utils.recharges import (
@@ -305,13 +306,12 @@ with onglets[4]:
     table = d[["libelle", "clients", "energie_kwh", "recettes", "prix_kwh"]].rename(columns={
         "libelle": "Mois", "clients": "Clients (moyenne)", "energie_kwh": "Énergie (kWh)",
         "recettes": "Recettes (FCFA)", "prix_kwh": "Prix moyen (FCFA/kWh)"})
-    st.dataframe(table.iloc[::-1], width="stretch", hide_index=True,
-                 column_config={"Recettes (FCFA)": st.column_config.NumberColumn(format="localized"),
-                                "Énergie (kWh)": st.column_config.NumberColumn(format="localized"),
-                                "Clients (moyenne)": st.column_config.NumberColumn(format="localized"),
-                                "Prix moyen (FCFA/kWh)": st.column_config.NumberColumn(format="%.1f")})
-    st.download_button("⬇️ Exporter en CSV", table.to_csv(index=False, sep=";").encode("utf-8-sig"),
-                       "recharges_datacenter.csv", "text/csv")
+    tableau(table.iloc[::-1], "rdc_mois", "Recharges au Data Center, par mois", "AER_recharges_data_center", tri=[], unite="mois",
+            classement="du mois le plus récent au plus ancien", totaux=["Énergie (kWh)", "Recettes (FCFA)"],
+            config={"Recettes (FCFA)": st.column_config.NumberColumn(format="localized"),
+                    "Énergie (kWh)": st.column_config.NumberColumn(format="localized"),
+                    "Clients (moyenne)": st.column_config.NumberColumn(format="localized"),
+                    "Prix moyen (FCFA/kWh)": st.column_config.NumberColumn(format="%.1f")})
 
 # ----------------------------------------------------------------------------- 6. saisie
 with onglets[5]:

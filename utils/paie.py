@@ -13,7 +13,6 @@ import, et exportable. Le classeur source n'est jamais modifié.
 from __future__ import annotations
 
 import copy
-import io
 from pathlib import Path
 
 import pandas as pd
@@ -232,11 +231,8 @@ def ventiler(res: pd.DataFrame, dimension: str) -> pd.DataFrame:
 
 
 def vers_excel(feuilles: dict[str, pd.DataFrame]) -> bytes:
-    buf = io.BytesIO()
-    with pd.ExcelWriter(buf, engine="openpyxl") as xw:
-        for nom, df in feuilles.items():
-            df.to_excel(xw, sheet_name=nom[:31], index=False)
-    return buf.getvalue()
+    from .tableau import classeur
+    return classeur(feuilles, "AER — Masse salariale")
 
 
 # ============================================================== Simulation de recrutement

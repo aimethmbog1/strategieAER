@@ -3,6 +3,7 @@ import io
 import pandas as pd
 import streamlit as st
 
+from utils.tableau import tableau
 from utils.auth import journaliser, peut_voir_paie, require_role
 from utils.storage import (
     REGISTRES, charger, charger_fichiers, etat_registres, lire_journal, moteur_description, moteur_ephemere,
@@ -50,14 +51,8 @@ def _filtrer(df: pd.DataFrame, cle: str) -> pd.DataFrame:
     return out
 
 
-def _exports(df: pd.DataFrame, base: str, cle: str):
-    c1, c2, _ = st.columns([1, 1, 3])
-    c1.download_button("⬇️ CSV", df.to_csv(index=False, sep=";").encode("utf-8-sig"), f"{base}.csv", "text/csv",
-                       key=f"csv_{cle}")
-    buf = io.BytesIO()
-    df.to_excel(buf, index=False)
-    c2.download_button("⬇️ Excel", buf.getvalue(), f"{base}.xlsx", key=f"xlsx_{cle}",
-                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+def _liste(df: pd.DataFrame, base: str, cle: str, titre: str):
+    tableau(df, f"exp_{cle}", titre, f"AER_{base}", hauteur=min(80 + 35 * len(df), 560))
 
 
 # ----------------------------------------------------------------------------- 1. registres
@@ -79,9 +74,7 @@ with onglets[0]:
             st.caption(f"{len(df)} ligne(s) · {len(df.columns)} colonne(s) · mis à jour le "
                        f"{tabulaires.set_index('Nom technique').at[nom, 'Dernière mise à jour'][:16].replace('T', ' ')}")
             vue = _filtrer(df, nom)
-            st.dataframe(vue, width="stretch", hide_index=True, height=min(80 + 35 * len(vue), 560))
-            st.caption(f"{len(vue)} ligne(s) affichée(s)")
-            _exports(vue, nom, nom)
+            _liste(vue, nom, nom, libelles[nom])
             if nom in REGISTRES_PAIE:
                 journaliser("Consultation", f"Explorateur — {REGISTRES.get(nom, nom)}")
 
@@ -113,8 +106,7 @@ with onglets[1]:
             apercu.columns = [str(c) for c in apercu.columns]
             st.caption(f"{len(apercu)} ligne(s) · {len(apercu.columns)} colonne(s)")
             vue = _filtrer(apercu, f"fic_{reg}")
-            st.dataframe(vue, width="stretch", hide_index=True, height=min(80 + 35 * len(vue), 560))
-            _exports(vue, nom_f.rsplit(".", 1)[0], f"fic_{reg}")
+            _liste(vue, nom_f.rsplit(".", 1)[0], f"fic_{reg}", nom_f)
         except Exception as exc:  # noqa: BLE001
             st.warning(f"Aperçu impossible pour ce fichier : {exc}")
 
@@ -133,6 +125,4 @@ with onglets[2]:
             v = v[v["Utilisateur"].isin(users)]
         if act:
             v = v[v["Action"].str.contains(act, case=False, na=False) | v["Détail"].str.contains(act, case=False, na=False)]
-        st.dataframe(v, width="stretch", hide_index=True, height=min(80 + 35 * len(v), 560))
-        st.caption(f"{len(v)} action(s) — les plus récentes en premier")
-        _exports(v, "journal_actions", "journal")
+        _liste(v, "journal_actions", "journal", "Journal des actions")

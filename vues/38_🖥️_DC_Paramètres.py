@@ -3,6 +3,7 @@ import streamlit as st
 from dc import depot, exploitation as ex, imports, modele, notifications
 from dc.regles import format_duree
 from dc.ui import ROLES_GESTION, ROLES_SENSIBLE, bandeau, exiger_lecture, initialiser, peut, style
+from utils.tableau import tableau
 from utils.ui import PAGE_ICON, inject_base_style, render_sidebar_footer
 
 st.set_page_config(page_title="Data Center — paramètres — AER", page_icon=PAGE_ICON, layout="wide")
@@ -148,7 +149,8 @@ with t_aud:
     else:
         a = depot.journal_audit(1000)
         st.caption("Toutes les créations, modifications, inspections et imports du module, avec leur auteur.")
-        st.dataframe(a.drop(columns="id"), hide_index=True, width="stretch", height=480,
-                     column_config={"horodatage": st.column_config.DatetimeColumn("Date", format="DD/MM/YYYY HH:mm:ss")})
+        tableau(a.drop(columns="id"), "dcp_audit", "Journal d'audit du Data Center", "AER_DC_audit", filtres=["utilisateur", "action", "objet"],
+                recherche=True, hauteur=480, classement="du plus récent au plus ancien", unite="action(s)",
+                config={"horodatage": st.column_config.DatetimeColumn("Date", format="DD/MM/YYYY HH:mm:ss")})
 
 render_sidebar_footer("")

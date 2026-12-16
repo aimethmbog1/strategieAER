@@ -5,6 +5,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
+from utils.tableau import tableau
 from utils.data import NAVY, BLUE, GOLD, RED, GREEN, AMBER, CATEGORICAL
 from utils.ui import PAGE_ICON, inject_base_style, section_title, plotly_base_layout, kpi_row, render_sidebar_footer
 from utils.loader import get_data
@@ -219,12 +220,11 @@ else:
         cols_show = ["N° projet", "Site", "Région", "Antenne proposée", "Statut",
                       "Jours depuis dernier mouvement", "Région prioritaire (NOSO / Extrême-Nord)",
                       "Motif de blocage", "Responsable désigné"]
-        st.dataframe(a_relancer[cols_show], width="stretch", hide_index=True, height=360)
-        st.download_button("⬇️ Télécharger ce plan de reprise (CSV)",
-                            a_relancer[cols_show].to_csv(index=False).encode("utf-8"),
-                            "plan_reprise_relance.csv", "text/csv", key="prj_dl_plan")
+        tableau(a_relancer[cols_show], "prj_relance", "Plan de reprise et de relance", "AER_plan_reprise", hauteur=360, recherche=True,
+                filtres=["Région", "Antenne proposée", "Statut"], classement="régions prioritaires, puis ancienneté", unite="projet(s)")
 
     with st.expander("📄 Détail complet du registre (avec colonnes calculées)"):
-        st.dataframe(view, width="stretch", hide_index=True, height=400)
+        tableau(view, "prj_detail", "Registre des projets", "AER_projets", filtres=["Région", "Antenne proposée", "Statut"], recherche=True,
+                unite="projet(s)")
 
 render_sidebar_footer(data.generated_on if data else "")

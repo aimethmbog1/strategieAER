@@ -178,7 +178,7 @@ if sites is not None and not sites.empty:
         view = view[view["Nom du site"].astype(str).str.contains(f_search, case=False, na=False)]
 
     # Classement de la sélection : il s'applique au tableau affiché et au fichier téléchargé.
-    ORIGINE = "Ordre du fichier"
+    ORIGINE = "Ordre par défaut"
     libelles = {"Nom du site": "Nom du site", "Région": "Région", "Département": "Département",
                 "Arrondissement": "Arrondissement", "Antenne proposée": "Antenne"}
     tc1, tc2, tc3 = st.columns([1, 1, 2], vertical_alignment="bottom")

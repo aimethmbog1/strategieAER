@@ -1,6 +1,7 @@
 import pandas as pd
 import streamlit as st
 
+from utils.tableau import decrire, tableau
 from utils.auth import ROLES, _comptes, require_role
 from utils.loader import get_data
 from utils.storage import (
@@ -77,7 +78,7 @@ if periode != "Tout" and not v.empty:
     jours = {"Aujourd'hui": 0, "7 derniers jours": 7, "30 derniers jours": 30}[periode]
     seuil = (pd.Timestamp.now().normalize() - pd.Timedelta(days=jours)).isoformat()
     v = v[v["Horodatage"] >= seuil]
-st.dataframe(v, width="stretch", hide_index=True, height=420)
-st.download_button("⬇️ Exporter le journal (CSV)", v.to_csv(index=False).encode("utf-8"), "journal_aer.csv", "text/csv")
+tableau(v, "adm_journal", "Journal des actions", "AER_journal", unite="action(s)", classement="du plus récent au plus ancien",
+        deja=decrire({"Utilisateur": fu, "Action contient": fa, "Période": "" if periode == "Tout" else periode}))
 
 render_sidebar_footer(data.generated_on if data else "")

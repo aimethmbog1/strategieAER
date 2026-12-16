@@ -5,6 +5,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
+from utils.tableau import decrire, tableau
 from utils.data import NAVY, BLUE, GOLD, RED, GREEN, AMBER, CATEGORICAL
 from utils.ui import (
     PAGE_ICON, inject_base_style, section_title, plotly_base_layout, kpi_row, gauge_indicator,
@@ -334,7 +335,8 @@ with tab_affectation:
 
         cols_show = ["ID véhicule", "Entité propriétaire", "Équipe affectée", "N° de plaque", "Marque",
                      "Type de véhicule", "Statut opérationnel", "Chauffeur attitré"]
-        st.dataframe(view[cols_show], width="stretch", hide_index=True, height=360)
+        tableau(view[cols_show], "veh_liste", "Parc automobile — affectation des véhicules", "AER_vehicules", recherche=True, unite="véhicule(s)",
+                deja=decrire({"Entité": f_entite, "Équipe": f_equipe, "Statut": f_statut}))
 
         st.write("")
         g1, g2 = st.columns(2)
@@ -556,10 +558,8 @@ with tab_stats:
                     f"l'onglet « Affectation »."
                 )
 
-            st.dataframe(besoins_acq, width="stretch", hide_index=True, height=360)
-            st.download_button("⬇️ Télécharger le besoin d'acquisition par antenne (CSV)",
-                                besoins_acq.to_csv(index=False).encode("utf-8"),
-                                "besoin_acquisition_vehicules.csv", "text/csv", key="veh_dl_besoin_acq")
+            tableau(besoins_acq, "veh_besoin", "Besoin d'acquisition de véhicules par antenne", "AER_besoin_vehicules", hauteur=360,
+                    unite="antenne(s)")
 
             besoin_affiche = besoins_acq[besoins_acq["Besoin d'acquisition (1 chauffeur = 1 véhicule)"] > 0]
             if besoin_affiche.empty:
@@ -620,10 +620,8 @@ with tab_stats:
             numeric_cols=("Année de mise en service", "Âge (ans)"),
             date_cols=("Date de réforme (retenue ou suggérée)",),
         )
-        st.dataframe(reforme_disp, width="stretch", hide_index=True, height=380)
-        st.download_button("⬇️ Télécharger les échéances de réforme (CSV)",
-                            view_tri[cols_reforme].to_csv(index=False).encode("utf-8"),
-                            "echeances_reforme_parc_auto.csv", "text/csv", key="veh_dl_reforme")
+        tableau(reforme_disp, "veh_reforme", "Échéances de réforme des véhicules", "AER_reforme_vehicules", unite="véhicule(s)",
+                filtres=["Entité propriétaire", "Statut réforme"], recherche=True, classement="par urgence, puis date de réforme")
 
         st.write("")
         section_title("⛽ CONSOMMATION DE CARBURANT CUMULÉE — D'APRÈS LE JOURNAL SAISI")

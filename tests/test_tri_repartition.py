@@ -32,7 +32,7 @@ def test_sites_filtres_puis_classes(at):
     for col in ("Nom du site", "Antenne proposée", "Région", "Département"):
         at.selectbox(key="rep_tri").set_value(col).run()
         for sens in ("A → Z", "Z → A"):
-            at.segmented_control(key="rep_tri_sens").set_value(sens).run()
+            at.segmented_control(key="rep_sens").set_value(sens).run()
             t = _table(at, "Nom du site")
             assert set(t["Région"]) == {"Est"} and len(t) == 49
             assert _cles(t[col]) == sorted(_cles(t[col]), reverse=sens == "Z → A")

@@ -2,12 +2,12 @@
 Les calculs sont dans gmao_indicateurs.py (fonctions pures) et les lectures / écritures dans gmao_suivi.py."""
 from __future__ import annotations
 
-import io
 
 import pandas as pd
 import plotly.express as px
 import streamlit as st
 
+from .tableau import decrire, tableau
 from . import gmao as g
 from . import gmao_core as gc
 from . import gmao_indicateurs as gi
@@ -107,13 +107,11 @@ def onglet_parc(sites: pd.DataFrame, f: pd.DataFrame, arrets: pd.DataFrame, visi
     t["État"] = t["État"].map(lambda e: f"{PASTILLE.get(e, '')} {e}")
     st.caption(f"{len(t)} centrale(s). L'identifiant officiel (PH1-001…) et le programme de réhabilitation ne sont pas "
                "dans les données de l'application : colonnes à compléter quand le référentiel sera fourni.")
-    st.dataframe(t.drop(columns="cle_site"), hide_index=True, width="stretch", height=420,
-                 column_config={"Dernière visite": st.column_config.DateColumn(**DATE), "Dernier défaut": st.column_config.DateColumn(**DATE),
-                                "État constaté le": st.column_config.DateColumn(**DATE),
-                                "Cause / observation": st.column_config.TextColumn(width="medium")})
-    buf = io.BytesIO()
-    t.drop(columns="cle_site").to_excel(buf, index=False)
-    st.download_button("⬇️ Exporter la liste (Excel)", buf.getvalue(), "parc_de_sites.xlsx", key="smp_dl")
+    tableau(t.drop(columns="cle_site"), "smp_liste", "Parc de sites", "AER_parc_de_sites", totaux=["kWc"], unite="centrale(s)",
+            tri=["Site", "Région", "Zone", "Phase", "Responsable", "État"],
+            deja=decrire({"Nom contient": q.strip(), "Région": f_reg, "Zone": f_zone, "État": f_etat, "Phase": f_ph}),
+            config={"Dernière visite": st.column_config.DateColumn(**DATE), "Dernier défaut": st.column_config.DateColumn(**DATE),
+                    "État constaté le": st.column_config.DateColumn(**DATE), "Cause / observation": st.column_config.TextColumn(width="medium")})
 
     # ---- fiche d'une centrale et saisie de son état
     section_title("FICHE D'UNE CENTRALE ET MISE À JOUR DE SON ÉTAT")
@@ -195,19 +193,18 @@ def onglet_backlog(sites: pd.DataFrame, f: pd.DataFrame, auj: pd.Timestamp) -> N
     f_del = c[5].selectbox("Délai", gi.FILTRES_DELAI, key="smb_del")
     b = gi.backlog(f, q, f_reg, f_zone, f_prio, f_cat, f_del, zone)
     total, retard = len(b), int(b["hors_delai"].sum())
-    c1, c2 = st.columns([3, 1])
-    c1.markdown(f"**{n(total)} fiche(s) ouverte(s)** dont **{n(retard)} hors délai**"
+    st.markdown(f"**{n(total)} fiche(s) ouverte(s)** dont **{n(retard)} hors délai**"
                 + (f" — les {LIMITE_BACKLOG} premières sont affichées ; l'export les contient toutes." if total > LIMITE_BACKLOG else ""))
     vue = _vue_fiches(b)
-    c2.download_button("⬇️ Exporter (CSV)", vue.to_csv(index=False, sep=";", date_format="%d/%m/%Y").encode("utf-8-sig"),
-                       "backlog_maintenance.csv", "text/csv", key="smb_dl", disabled=b.empty)
     if b.empty:
         st.success("Aucune fiche ouverte pour cette sélection.")
         return
-    st.dataframe(vue.head(LIMITE_BACKLOG), hide_index=True, width="stretch", height=430,
-                 column_config={"Constat": st.column_config.DateColumn(**DATE), "Échéance": st.column_config.DateColumn(**DATE),
-                                "Retard (j)": st.column_config.NumberColumn(format="%d j"),
-                                "Description": st.column_config.TextColumn(width="large")})
+    tableau(vue, "smb_liste", "Fiches de maintenance ouvertes", "AER_backlog_maintenance", hauteur=430, limite=LIMITE_BACKLOG, unite="fiche(s)",
+            tri=["Site", "Zone", "Catégorie", "Matériel", "Priorité", "Statut"], classement="par priorité et échéance",
+            deja=decrire({"Recherche": q, "Région": f_reg, "Zone": f_zone, "Priorité": f_prio, "Catégorie": f_cat,
+                          "Délai": "" if f_del == gi.FILTRES_DELAI[0] else f_del}),
+            config={"Constat": st.column_config.DateColumn(**DATE), "Échéance": st.column_config.DateColumn(**DATE),
+                    "Retard (j)": st.column_config.NumberColumn(format="%d j"), "Description": st.column_config.TextColumn(width="large")})
     sans_date, sans_ech = int(b["date_constat"].isna().sum()), int(b["echeance"].isna().sum())
     if sans_date or sans_ech:
         st.caption(f"{sans_ech} fiche(s) sans échéance (délai de leur priorité non paramétré, ou date de constat absente), "
@@ -445,7 +442,9 @@ def onglet_arrets(sites: pd.DataFrame, occurrences: pd.DataFrame, equipes: list[
         num = [c_ for c_ in mat.columns if c_ not in ("Site", "Région", "Phase")]
         vue_m = mat.copy()
         vue_m[num] = vue_m[num].astype(object).where(mat[num] != 0, "")       # cases vides plutôt que des zéros
-        st.dataframe(vue_m.astype({c_: str for c_ in num}), hide_index=True, width="stretch", height=360)
+        tableau(vue_m.astype({c_: str for c_ in num}), "sma_mat", f"Nombre d'arrêts par site — {annee}", "AER_arrets_par_site", hauteur=360,
+                recherche=True, tri=["Site", "Région", "Phase"], classement=f"du plus au moins touché en {annee}", unite="site(s)",
+                deja=decrire({"Région": f_reg, "Phase": f_ph}))
 
     # ---- arrêts en cours
     section_title("ARRÊTS EN COURS")
@@ -482,10 +481,11 @@ def onglet_arrets(sites: pd.DataFrame, occurrences: pd.DataFrame, equipes: list[
             st.caption("Ces centrales sont déclarées à l'arrêt (journal, état saisi ou bon d'intervention) mais aucun arrêt daté "
                        "n'a été déclaré : elles sont comptées indisponibles sur toute la période. Pour dater l'arrêt, déclare-le "
                        "ci-dessus ; si la centrale a redémarré, mets à jour son état dans « Parc de sites ».")
-            st.dataframe(reste[["site", "phase", "region", "zone", "kwc", "cause", "etat_source", "etat_date"]].rename(columns={
+            tableau(reste[["site", "phase", "region", "zone", "kwc", "cause", "etat_source", "etat_date"]].rename(columns={
                 "site": "Site", "phase": "Phase", "region": "Région", "zone": "Zone", "kwc": "kWc", "cause": "Cause déclarée",
-                "etat_source": "Source de l'état", "etat_date": "État constaté le"}), hide_index=True, width="stretch", height=300,
-                column_config={"État constaté le": st.column_config.DateColumn(**DATE)})
+                "etat_source": "Source de l'état", "etat_date": "État constaté le"}), "sma_reste", "Centrales à l'arrêt sans arrêt daté",
+                "AER_arrets_sans_date", filtres=["Région", "Zone", "Phase"], recherche=True, hauteur=300, totaux=["kWc"], unite="centrale(s)",
+                config={"État constaté le": st.column_config.DateColumn(**DATE)})
 
     # ---- historique
     section_title("HISTORIQUE DES ARRÊTS DÉCLARÉS (12 DERNIERS MOIS)")
@@ -499,13 +499,11 @@ def onglet_arrets(sites: pd.DataFrame, occurrences: pd.DataFrame, equipes: list[
                         "État": h["fin"].map(lambda x: "en cours" if pd.isna(x) else "terminé"), "Durée (j)": duree,
                         "Date": h["date_a_verifier"].map({True: "⚠️ à vérifier", False: ""}), "Cause": h["cause"],
                         "Équipe": h["equipe"], "Source": h["source"], "Commentaire": h["commentaire"], "Déclaré par": h["auteur"]})
-    st.dataframe(vue, hide_index=True, width="stretch", height=340,
-                 column_config={"Début": st.column_config.DatetimeColumn(format="DD/MM/YYYY HH:mm"),
-                                "Fin": st.column_config.DatetimeColumn(format="DD/MM/YYYY HH:mm"),
-                                "Durée (j)": st.column_config.NumberColumn(format="%.1f j")})
-    buf = io.BytesIO()
-    vue.to_excel(buf, index=False)
-    st.download_button("⬇️ Exporter l'historique (Excel)", buf.getvalue(), "arrets_declares.xlsx", key="sma_dl")
+    tableau(vue, "sma_hist", "Historique des arrêts déclarés", "AER_arrets_declares", filtres=["Site", "État", "Cause", "Équipe"], recherche=True,
+            hauteur=340, classement="du plus récent au plus ancien", unite="arrêt(s)",
+            config={"Début": st.column_config.DatetimeColumn(format="DD/MM/YYYY HH:mm"),
+                    "Fin": st.column_config.DatetimeColumn(format="DD/MM/YYYY HH:mm"),
+                    "Durée (j)": st.column_config.NumberColumn(format="%.1f j")})
 
 
 # ============================================================================= VISITES
@@ -625,12 +623,10 @@ def onglet_visites(sites: pd.DataFrame, visites: pd.DataFrame, f: pd.DataFrame, 
     vue = pd.DataFrame({"Date": j["date"], "Site": j["site"], "Région": j["cle_site"].map(infos["region"]), "Chef d'équipe": j["chef"],
                         "Membres": j["membres"], "Équipe": j["equipe"], "Type": j["type"], "État constaté": j["etat_constate"],
                         "Observations": j["observations"], "Source": j["source"]})
-    st.caption(f"{len(vue)} visite(s) pour la sélection.")
-    st.dataframe(vue.head(500), hide_index=True, width="stretch", height=380,
-                 column_config={"Date": st.column_config.DateColumn(**DATE), "Observations": st.column_config.TextColumn(width="large")})
-    buf = io.BytesIO()
-    vue.to_excel(buf, index=False)
-    st.download_button("⬇️ Exporter le journal (Excel)", buf.getvalue(), "journal_des_visites.xlsx", key="smv_dl")
+    tableau(vue, "smv_liste", "Journal des visites", "AER_journal_des_visites", filtres=["Région", "Chef d'équipe", "Type", "Source"], recherche=True,
+            hauteur=380, limite=500, tri=["Site", "Région", "Chef d'équipe", "Type", "État constaté"], unite="visite(s)",
+            classement="de la plus récente à la plus ancienne", deja=decrire({"Région": reg, "Année": an, "Mois": mo}),
+            config={"Date": st.column_config.DateColumn(**DATE), "Observations": st.column_config.TextColumn(width="large")})
 
 
 # ============================================================================= ÉQUIPES (module Ressources du GMAO)
@@ -888,12 +884,9 @@ def onglet_stocks(f: pd.DataFrame, sites: pd.DataFrame) -> None:
                             "Prix unit. (FCFA)": e["prix_unitaire"].map(lambda x: "" if pd.isna(x) else n(x)), "Statut": e["statut"].map(COULEUR_STATUT)})
         if f_mag is None:
             vue = vue.drop(columns="Stock total")
-        st.caption(f"{len(vue)} article(s).")
-        st.dataframe(vue, hide_index=True, width="stretch", height=400,
-                     column_config={"À commander": st.column_config.NumberColumn(format="%.0f")})
-        buf = io.BytesIO()
-        vue.to_excel(buf, index=False)
-        st.download_button("⬇️ Exporter l'état du stock (Excel)", buf.getvalue(), "etat_du_stock.xlsx", key="stk_dl")
+        tableau(vue, "stk_liste", "État du stock", "AER_etat_du_stock", hauteur=400, tri=["Désignation", "Code", "Catégorie", "Statut"], unite="article(s)",
+                deja=decrire({"Recherche": q_.strip(), "Catégorie": f_cat, "Statut": f_st, "Magasin": f_mag}),
+                config={"À commander": st.column_config.NumberColumn(format="%.0f")})
     st.caption("Besoin = quantité affectée − quantité remplacée sur les fiches encore ouvertes (journaux compris), fiche par fiche. "
                "À commander = besoin + seuil minimum − stock (tous magasins). Câbles et lignes (en mètres) : exclus du suivi en "
                "pièces (« — »). Le besoin est rattaché à l'article dont la désignation est celle du matériel de la fiche.")
@@ -945,5 +938,6 @@ def onglet_stocks(f: pd.DataFrame, sites: pd.DataFrame) -> None:
     vue = pd.DataFrame({"Date": j["date"], "Type": j["type"], "Article": j["code"] + " — " + j["code"].map(des).fillna(""),
                         "Qté": j["quantite"], "Magasin": j["magasin"], "Site / destination": j["site_destinataire"],
                         "Référence": j["reference"].fillna(j["motif"]), "Fiche": j["bi_id"], "Saisi par": j["auteur"]})
-    st.dataframe(vue.head(500), hide_index=True, width="stretch", height=320,
-                 column_config={"Date": st.column_config.DatetimeColumn(format="DD/MM/YYYY HH:mm")})
+    tableau(vue, "stk_mvt", "Mouvements de stock", "AER_mouvements_stock", filtres=["Type", "Article", "Magasin"], recherche=True, hauteur=320, limite=500,
+            classement="du plus récent au plus ancien", unite="mouvement(s)",
+            config={"Date": st.column_config.DatetimeColumn(format="DD/MM/YYYY HH:mm")})

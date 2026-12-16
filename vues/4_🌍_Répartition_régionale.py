@@ -1,6 +1,8 @@
 import plotly.express as px
 import streamlit as st
 
+from utils.tranches import filtrer_tranches, tranche_des_sites
+from utils.tableau import ORIGINE, decrire, tableau
 from utils.data import NAVY, BLUE, GOLD, CATEGORICAL
 from utils.loader import get_data
 from utils.tri import classer, cle_alpha
@@ -8,9 +10,6 @@ from utils.ui import PAGE_ICON, inject_base_style, section_title, plotly_base_la
 
 st.set_page_config(page_title="Répartition régionale — AER", page_icon=PAGE_ICON, layout="wide")
 inject_base_style()
-
-ORIGINE = "Ordre du fichier"
-
 
 def options(colonne):
     """Valeurs d'un filtre, de A à Z sans tenir compte des accents."""
@@ -37,10 +36,15 @@ tab1, tab2 = st.tabs(["Par antenne (transmis AER)", "Par région / département 
 with tab1:
     rep = data.repartition
     if rep is not None and not rep.empty:
-        c1, c2, c3 = st.columns(3)
+        rep = rep.copy()
+        rep.insert(list(rep.columns).index("Phase") + 1, "Tranche", tranche_des_sites(rep))
+        c1, c2, c3, c4, c5 = st.columns(5)
         f_antenne = c1.multiselect("Antenne", options(rep["Antenne proposée"]), key="rep_antenne")
         f_region = c2.multiselect("Région", options(rep["Région"]), key="rep_region")
         f_phase = c3.multiselect("Phase", options(rep["Phase"]), key="rep_phase")
+        f_tranche = c4.multiselect("Tranche (Phase 3)", [x for x in options(rep["Tranche"]) if x], key="rep_tranche",
+                                   help="Limite la Phase 3 à la tranche choisie. Les Phases 1 et 2 ne restent que si vous les choisissez dans « Phase ».")
+        f_site = c5.text_input("Rechercher un site", key="rep_site")
         view = rep.copy()
         if f_antenne:
             view = view[view["Antenne proposée"].isin(f_antenne)]
@@ -48,12 +52,9 @@ with tab1:
             view = view[view["Région"].isin(f_region)]
         if f_phase:
             view = view[view["Phase"].isin(f_phase)]
-        tri, inverse, info = choix_tri({"Nom du site": "Nom du site", "Antenne proposée": "Antenne", "Région": "Région",
-                                        "Département": "Département"}, "rep_tri")
-        if tri != ORIGINE:
-            view = classer(view, tri, puis="Nom du site", decroissant=inverse)
-        info.caption(f"{len(view)} site(s) sur {len(rep)}"
-                     + ("" if tri in (ORIGINE, "Nom du site") else " — à égalité, classés par nom de site"))
+        view = filtrer_tranches(view, f_tranche, f_phase)
+        if f_site:
+            view = view[view["Nom du site"].map(cle_alpha).str.contains(cle_alpha(f_site), regex=False)]
 
         c1, c2 = st.columns(2)
         with c1:
@@ -71,9 +72,9 @@ with tab1:
             fig.update_layout(yaxis_title="Sites")
             st.plotly_chart(fig, width="stretch")
 
-        st.dataframe(view, width="stretch", hide_index=True, height=380)
-        st.download_button("⬇️ Télécharger (CSV)", view.to_csv(index=False).encode("utf-8"),
-                            "repartition_antenne.csv", "text/csv")
+        tableau(view, "rep", "Répartition des centrales par antenne", "AER_repartition_antennes", hauteur=380, totaux=["Puissance (kWc)"], unite="site(s)",
+                tri=["Nom du site", "Antenne proposée", "Région", "Département"],
+                deja=decrire({"Antenne": f_antenne, "Région": f_region, "Phase": f_phase, "Tranche": f_tranche, "Nom contient": f_site}))
     else:
         st.warning("Feuille « Répartition par antenne » introuvable ou vide.")
 
@@ -123,9 +124,10 @@ with tab2:
             view = classer(detail_level, tri, puis="Arrondissement" if tri == "Département" else "Département", decroissant=inverse)
             info.caption("Lignes détail seulement : les sous-totaux par région sont retirés dans ce classement.")
 
-        st.dataframe(view, width="stretch", hide_index=True, height=380)
-        st.download_button("⬇️ Télécharger (CSV)", view.to_csv(index=False).encode("utf-8"),
-                            "synthese_region.csv", "text/csv")
+        # Les sous-totaux par région ne doivent pas s'additionner aux lignes détail : pas de ligne de somme dans le fichier.
+        tableau(view, "syn", "Répartition par région, département et arrondissement", "AER_repartition_regions", hauteur=380, tri=[],
+                deja=decrire({"Région": f_region}), classement="ordre par défaut de la page" if tri == ORIGINE else
+                f"{tri.lower()}, {'de Z à A' if inverse else 'de A à Z'}")
     else:
         st.warning("Feuille « Synthèse par région » introuvable ou vide.")
 

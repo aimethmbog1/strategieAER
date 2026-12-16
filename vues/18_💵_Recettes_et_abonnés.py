@@ -4,6 +4,7 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
+from utils.tableau import tableau
 from utils.data import NAVY, GOLD
 from utils.loader import get_data
 from utils.storage import mettre_a_jour, session_ou_stockage
@@ -131,7 +132,8 @@ if p["Localité"].astype(str).str.strip().ne("").any():
     loc = p.groupby("Localité").agg(**{"Recettes (FCFA)": ("Montant (FCFA)", "sum"), "Compteurs": ("Compteur", "nunique"),
                                        "Transactions": ("Compteur", "size")}).reset_index()
     loc["Recette par compteur (FCFA)"] = (loc["Recettes (FCFA)"] / loc["Compteurs"]).round(0)
-    st.dataframe(loc.sort_values("Recettes (FCFA)", ascending=False), width="stretch", hide_index=True,
-                 column_config={c: st.column_config.NumberColumn(format="%d") for c in ("Recettes (FCFA)", "Recette par compteur (FCFA)")})
+    tableau(loc.sort_values("Recettes (FCFA)", ascending=False), "rec_loc", "Recettes par localité", "AER_recettes_par_localite", recherche=True,
+            tri=["Localité"], hauteur=None, classement="recettes décroissantes", totaux=["Recettes (FCFA)", "Compteurs", "Transactions"],
+            config={c: st.column_config.NumberColumn(format="%d") for c in ("Recettes (FCFA)", "Recette par compteur (FCFA)")}, unite="localité(s)")
 
 render_sidebar_footer(data.generated_on if data else "")

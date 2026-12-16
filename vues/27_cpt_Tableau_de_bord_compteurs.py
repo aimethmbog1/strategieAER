@@ -13,6 +13,7 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
+from utils.tableau import tableau
 from utils.data import GOLD, GREEN, NAVY, RED
 from utils.storage import (
     charger_fichiers, enregistrer_fichiers, mettre_a_jour, registre_a_change, session_ou_stockage, version_base,
@@ -148,6 +149,7 @@ with st.sidebar:
 pl = par_localite(cl, flt, ratio)
 sel = filtrer_compteurs(cpt, flt)
 ind = indicateurs(cl, flt, pl)
+DEJA = [f"{k.replace('_', ' ')} = {', '.join(map(str, v)) if isinstance(v, (list, tuple, set)) else v}" for k, v in vars(flt).items() if v]
 filtre_actif = any([flt.region, flt.phase, flt.antenne, flt.localite, flt.statut, flt.type_client])
 
 # Plan d'action : valeurs du classeur + suivi saisi dans l'application (prioritaire), fusionnés par ID.
@@ -199,9 +201,8 @@ for ligne in (CARTES[:5], CARTES[5:]):
 
 def _liste(df: pd.DataFrame, nom: str, cols: list[str] | None = None, hauteur: int = 320):
     vue = df[[c for c in cols if c in df.columns]] if cols else df
-    st.caption(f"{_n(len(vue))} ligne(s).")
-    st.dataframe(vue, width="stretch", hide_index=True, height=hauteur)
-    st.download_button("⬇️ Exporter (CSV)", _csv(vue), f"{nom}.csv", "text/csv", key=f"tdbc_dl_det_{nom}")
+    tableau(vue, f"tdbc_det_{nom}", f"Compteurs — {nom.replace('_', ' ')}", f"AER_{nom}", hauteur=hauteur, deja=DEJA, limite=2000,
+            tri=[c for c in ("Localité", "Site", "Nom du client", "Région", "Antenne", "Phase", "Statut", "Localité rattachée") if c in vue])
 
 
 def _barres(df: pd.DataFrame, x: str, y: str, couleur=NAVY, hauteur: int | None = None):
@@ -362,9 +363,10 @@ with onglets[1]:
         vue = vue[vue["Compteurs (filtre)"] == 0]
     st.caption(f"{len(vue)} localités. « Compteurs (filtre) » tient compte des filtres statut et type de client ; "
                "« tous statuts » non.")
-    st.dataframe(vue, width="stretch", hide_index=True, height=520,
-                 column_config={"Réalisation / prévu": COL_PCT, "kWc": st.column_config.NumberColumn(format="%.1f")})
-    st.download_button("⬇️ Exporter (CSV)", _csv(vue), "compteurs_par_localite.csv", "text/csv", key="tdbc_dl_loc")
+    tableau(vue, "tdbc_loc", "Compteurs par localité", "AER_compteurs_par_localite", recherche=True, hauteur=520, unite="localité(s)",
+            deja=DEJA + ([] if seulement == "Toutes" else [seulement]), tri=["Localité", "Région", "Antenne", "Département", "Phase"],
+            totaux=["kWc", "Compteurs (filtre)", "Compteurs prévus", "Restant à poser (filtre)"],
+            config={"Réalisation / prévu": COL_PCT, "kWc": st.column_config.NumberColumn(format="%.1f")})
 
 # ----------------------------------------------------------------------------- 3. priorités
 with onglets[2]:
@@ -374,10 +376,11 @@ with onglets[2]:
                "localité, statut et type de client.")
     n_prio = st.slider("Nombre de localités", 10, 499, 60, step=10, key="tdbc_nprio")
     pr = priorites(pl, n_prio)
-    st.dataframe(pr, width="stretch", hide_index=True, height=520,
-                 column_config={"Réalisation": COL_PCT, "Restant à poser": st.column_config.ProgressColumn(
-                     format="%d", min_value=0, max_value=int(pr["Restant à poser"].max() or 1))})
-    st.download_button("⬇️ Exporter (CSV)", _csv(pr), "compteurs_priorites.csv", "text/csv", key="tdbc_dl_prio")
+    tableau(pr, "tdbc_prio", "Localités prioritaires", "AER_localites_prioritaires", hauteur=520, deja=DEJA + [f"{n_prio} premières localités"], recherche=True,
+            tri=["Localité", "Région", "Antenne", "Phase"], classement="compteurs restant à poser, décroissant", unite="localité(s)",
+            totaux=["kWc", "Compteurs", "Prévus", "Restant à poser"],
+            config={"Réalisation": COL_PCT, "Restant à poser": st.column_config.ProgressColumn(
+                format="%d", min_value=0, max_value=int(pr["Restant à poser"].max() or 1))})
 
 # ----------------------------------------------------------------------------- 4. hypothèses
 with onglets[3]:
@@ -417,9 +420,9 @@ with onglets[4]:
                f"{kpi['Compteurs au préfixe incohérent']} — actions ouvertes : {kpi['Actions ouvertes (plan d’action)']}"
                f", résolues : {kpi['Actions résolues']}.")
     section_title("Localités de l'antenne, de la plus en retard à la plus avancée")
-    st.dataframe(tab_ant, width="stretch", hide_index=True, height=480, column_config={"Réalisation": COL_PCT})
-    st.download_button("⬇️ Exporter la fiche (CSV)", _csv(tab_ant), f"fiche_{ant.replace(' ', '_')}.csv", "text/csv",
-                       key="tdbc_dl_fiche")
+    tableau(tab_ant, "tdbc_fiche", f"Fiche antenne — {ant}", f"AER_fiche_{ant.replace(' ', '_')}", hauteur=480, recherche=True, deja=[f"Antenne = {ant}"],
+            classement="de la plus en retard à la plus avancée", tri=["Localité", "Région", "Phase"], unite="localité(s)",
+            totaux=["kWc", "Compteurs", "Prévus", "Restant à poser"], config={"Réalisation": COL_PCT})
 
 # ----------------------------------------------------------------------------- 6. plan d'action
 with onglets[5]:
@@ -528,10 +531,9 @@ with onglets[7]:
         for c in cols:
             m |= liste[c].fillna("").str.contains(recherche, case=False, regex=False)
         liste = liste[m]
-    st.caption(f"{_n(len(liste))} compteurs listés.")
-    st.dataframe(liste, width="stretch", hide_index=True, height=560)
-    st.download_button("⬇️ Exporter la liste (CSV)", _csv(liste), f"compteurs_filtre_{date.today():%Y%m%d}.csv",
-                       "text/csv", key="tdbc_dl_liste")
+    tableau(liste, "tdbc_liste", "Compteurs correspondant aux filtres", "AER_compteurs", hauteur=560, limite=2000, unite="compteur(s)",
+            tri=["Nom du client", "Localité", "Site", "Région", "Département", "Antenne", "Phase", "Statut"],
+            deja=DEJA + ([f"recherche « {recherche} »"] if recherche else []))
 
 # ----------------------------------------------------------------------------- 9. qualité et méthode
 with onglets[8]:
@@ -545,9 +547,8 @@ with onglets[8]:
         st.markdown("\n".join(f"- {l}" for l in cl.methode[1:]) if len(cl.methode) > 1 else "—")
     if not cl.controles_detail.empty:
         with st.expander(f"Détail des {len(cl.controles_detail)} compteurs au numéro douteux"):
-            st.dataframe(cl.controles_detail, width="stretch", hide_index=True, height=360)
-            st.download_button("⬇️ Exporter (CSV)", _csv(cl.controles_detail), "compteurs_numero_douteux.csv",
-                               "text/csv", key="tdbc_dl_ctrl")
+            tableau(cl.controles_detail, "tdbc_ctrl", "Compteurs au numéro douteux", "AER_compteurs_numero_douteux", hauteur=360, recherche=True,
+                    filtres=["Anomalie", "Statut", "Antenne"], unite="compteur(s)")
     section_title("Journal de traçabilité des rattachements")
     for titre, notes, tab in cl.journal:
         with st.expander(f"{titre} ({len(tab)})", expanded=titre.startswith("A.")):

@@ -4,6 +4,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+from utils.tableau import decrire, tableau
 from utils.data import NAVY, BLUE, GOLD
 from utils.loader import get_data
 from utils.storage import enregistrer_si_change, session_ou_stockage
@@ -98,13 +99,16 @@ for col, coul in zip(MONTANTS, [GOLD, BLUE, NAVY]):
                 orientation="h", marker_color=coul)
 fig.update_layout(barmode="group", title="Prévu, engagé et payé par activité (FCFA)", xaxis_title=None)
 st.plotly_chart(plotly_base_layout(fig, height=max(360, 70 * len(par_act) + 80)), width="stretch")
-st.dataframe(par_act.sort_values("Montant prévu (FCFA)", ascending=False), width="stretch", hide_index=True,
-             column_config={c: st.column_config.NumberColumn(format="%d") for c in MONTANTS})
+deja_b = decrire({"Exercice": f_ex, "Volet": f_vol, "F/I": f_fi})
+tableau(par_act.sort_values("Montant prévu (FCFA)", ascending=False), "bud_act", "Exécution budgétaire par activité", "AER_budget_par_activite",
+        config={c: st.column_config.NumberColumn(format="%d") for c in MONTANTS}, tri=["Activité"], deja=deja_b, totaux=MONTANTS, hauteur=None,
+        classement="montant prévu décroissant", unite="activité(s)")
 
 section_title("INDICATEURS DE PERFORMANCE")
 ind = v.drop_duplicates(subset=["Tâche"])[["Activité", "Tâche", "Indicateur", "Référence", "Cible", "Réalisé",
                                            "Source de vérification"]]
-st.dataframe(ind, width="stretch", hide_index=True, height=360)
+tableau(ind, "bud_ind", "Indicateurs de performance", "AER_indicateurs_performance", filtres=["Activité"], recherche=True,
+        tri=["Activité", "Tâche", "Indicateur"], deja=deja_b, hauteur=360, unite="tâche(s)")
 st.download_button("⬇️ Exporter le registre budgétaire (CSV)", edite.to_csv(index=False).encode("utf-8"),
                    "suivi_budgetaire_aer.csv", "text/csv")
 

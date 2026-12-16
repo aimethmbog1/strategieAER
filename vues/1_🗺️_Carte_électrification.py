@@ -3,6 +3,8 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
+from utils.tranches import filtrer_tranches, tranche_des_sites
+from utils.tableau import decrire, tableau
 from utils.data import NAVY, BLUE, GOLD, RED, GREEN, AMBER, CATEGORICAL
 from utils.geo import haversine_km, hierarchy_edges
 from utils.loader import get_data
@@ -50,7 +52,9 @@ with st.expander("ℹ️ Ce que cette carte représente exactement — à lire a
 # Barre de filtres
 # =========================================================================
 section_title("FILTRES")
-f1, f2, f3, f4 = st.columns(4)
+sites_all = sites_all.copy()
+sites_all.insert(list(sites_all.columns).index("Phase") + 1, "Tranche", tranche_des_sites(sites_all))
+f1, f2, f3, f5, f4 = st.columns(5)
 antennes = sorted(sites_all["Antenne proposée"].dropna().unique())
 regions = sorted(sites_all["Région"].dropna().unique())
 phases = sorted(sites_all["Phase"].dropna().unique())
@@ -58,6 +62,8 @@ phases = sorted(sites_all["Phase"].dropna().unique())
 f_antenne = f1.multiselect("Antenne", antennes, default=[], key="map_antenne")
 f_region = f2.multiselect("Région", regions, default=[], key="map_region")
 f_phase = f3.multiselect("Phase", phases, default=[], key="map_phase")
+f_tranche = f5.multiselect("Tranche (Phase 3)", sorted(x for x in sites_all["Tranche"].unique() if x), key="map_tranche",
+                           help="Limite la Phase 3 à la tranche choisie. Les Phases 1 et 2 ne restent que si vous les choisissez dans « Phase ».")
 f_search = f4.text_input("Rechercher un site", key="map_search")
 
 pmin, pmax = float(sites_all["Puissance (kWc)"].min()), float(sites_all["Puissance (kWc)"].max())
@@ -71,6 +77,7 @@ if f_region:
     view = view[view["Région"].isin(f_region)]
 if f_phase:
     view = view[view["Phase"].isin(f_phase)]
+view = filtrer_tranches(view, f_tranche, f_phase)
 if f_search:
     view = view[view["Nom du site"].astype(str).str.contains(f_search, case=False, na=False)]
 view = view[(view["Puissance (kWc)"] >= f_power[0]) & (view["Puissance (kWc)"] <= f_power[1])]
@@ -280,9 +287,10 @@ if data.visites_mensuelles is not None and not data.visites_mensuelles.empty:
 # =========================================================================
 st.write("")
 section_title("TABLEAU DÉTAILLÉ DE LA SÉLECTION")
-st.dataframe(view.sort_values("Distance au centre antenne (km)", ascending=False),
-             width="stretch", hide_index=True, height=420)
-st.download_button("⬇️ Télécharger cette sélection (CSV, avec distances)",
-                    view.to_csv(index=False).encode("utf-8"), "sites_carte_electrification.csv", "text/csv")
+tableau(view.sort_values("Distance au centre antenne (km)", ascending=False), "map_liste", "Centrales solaires — carte d'électrification",
+        "AER_centrales_carte", classement="distance au centre d'antenne, de la plus grande à la plus petite", unite="site(s)",
+        tri=["Nom du site", "Région", "Département", "Arrondissement", "Antenne proposée"], totaux=["Puissance (kWc)"],
+        deja=decrire({"Antenne": f_antenne, "Région": f_region, "Phase": f_phase, "Tranche": f_tranche, "Nom contient": f_search})
+        + [f"puissance de {f_power[0]:g} à {f_power[1]:g} kWc"])
 
 render_sidebar_footer(data.generated_on)

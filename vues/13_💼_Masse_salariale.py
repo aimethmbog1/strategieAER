@@ -1,6 +1,7 @@
 import plotly.express as px
 import streamlit as st
 
+from utils.tableau import decrire, tableau
 from utils.data import NAVY, BLUE, GOLD, CATEGORICAL
 from utils.loader import get_data
 from utils.personnel import get_effective_roster
@@ -203,18 +204,15 @@ with tab_masse:
                                            "Salaire de base", "Brut", "Total retenues", "Net à payer",
                                            "Charges patronales", "Coût employeur"])
         fmt = {c: st.column_config.NumberColumn(format="%d") for c in MONTANTS if c in colonnes}
-        st.dataframe(v[colonnes], width="stretch", hide_index=True, height=480, column_config=fmt)
+        tableau(v[colonnes], "paie_liste", "Masse salariale du mois", "AER_masse_salariale", config=fmt, tri=[], hauteur=480, unite="agent(s)",
+                deja=decrire({"Antenne": f_ant, "Groupe": f_grp, "Catégorie": f_cat, "Palier": f_pal, "Statut": f_st, "Situation": f_sit,
+                              "Recherche": f_txt}) + [f"brut de {f_brut[0]:,} à {f_brut[1]:,} FCFA".replace(",", " ")]
+                + ([f"{int(top)} premiers"] if top else []),
+                classement=", puis ".join(cles) + f" ({ordre.lower()})", totaux=[c for c in MONTANTS if c in colonnes],
+                feuilles=lambda _, v=v: {"Toutes les colonnes": v, "Par antenne": ventiler(v, "Antenne"), "Par catégorie": ventiler(v, "Catégorie"),
+                                    "Par palier": ventiler(v, "Palier effectif"), "Par groupe": ventiler(v, "Groupe")})
         st.caption(f"{len(v)} agent(s) affiché(s) sur {len(res)} calculé(s). Cliquez sur un en-tête de colonne pour "
                    "un tri rapide supplémentaire.")
-        d1, d2 = st.columns(2)
-        d1.download_button("⬇️ Sélection (CSV)", v.to_csv(index=False).encode("utf-8"), "masse_salariale.csv",
-                           "text/csv", width="stretch")
-        d2.download_button("⬇️ Sélection + ventilations (Excel)",
-                           vers_excel({"Détail": v, "Par antenne": ventiler(v, "Antenne"),
-                                       "Par catégorie": ventiler(v, "Catégorie"),
-                                       "Par palier": ventiler(v, "Palier effectif"), "Par groupe": ventiler(v, "Groupe")}),
-                           "masse_salariale_aer.xlsx",
-                           "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", width="stretch")
 
     if not exclus.empty:
         with st.expander(f"⚠️ {len(exclus)} ligne(s) exclue(s) du calcul"):
@@ -365,12 +363,10 @@ with tab_proj:
         rc = res[cnps_cols].copy()
         rc["Total cotisations CNPS"] = rc[["CNPS salarié", "CNPS vieillesse (patronal)", "Prestations familiales (patronal)",
                                           "Accidents du travail (patronal)"]].sum(axis=1)
-        st.dataframe(rc, width="stretch", hide_index=True,
-                     column_config={c: st.column_config.NumberColumn(format="%d") for c in rc.columns[3:]})
+        tableau(rc, "paie_cnps", "Récapitulatif CNPS du mois", "AER_recap_cnps", filtres=["Statut"], recherche=True, unite="agent(s)",
+                config={c: st.column_config.NumberColumn(format="%d") for c in rc.columns[3:]}, totaux=list(rc.columns[3:]))
         st.caption(f"Total à déclarer : {rc['Total cotisations CNPS'].sum():,.0f} FCFA. Récapitulatif de contrôle ; le "
                    "format officiel de déclaration (DIPE) reste à produire dans l'outil de la CNPS.".replace(",", " "))
-        st.download_button("⬇️ Récapitulatif CNPS (Excel)", vers_excel({"CNPS": rc}), "recap_cnps.xlsx",
-                           "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 # ------------------------------------------------------------------ Simulation de recrutement
 with tab_recr:

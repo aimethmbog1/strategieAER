@@ -4,6 +4,7 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
+from utils.tableau import tableau
 from utils import pv_perf as P
 from utils import pv_perf_ui as U
 from utils.ui import PAGE_ICON, inject_base_style, section_title
@@ -66,7 +67,7 @@ if T.empty:
     st.stop()
 
 st.caption(f"{len(T)} centrale(s). Ajoutez d'autres exports (menu latéral) pour les comparer.")
-st.dataframe(T, hide_index=True, width="stretch", column_config={
+tableau(T, "pvp_cmp", "Comparaison des centrales", "AER_comparaison_centrales", recherche=True, hauteur=None, unite="centrale(s)", config={
     "Du": st.column_config.DateColumn(format="DD/MM/YYYY"), "Au": st.column_config.DateColumn(format="DD/MM/YYYY"),
     "Couverture": st.column_config.ProgressColumn(format="percent", min_value=0, max_value=1),
     "PV (kWh/j)": st.column_config.NumberColumn(format="%.1f"), "Productible (kWh/kWc/j)": st.column_config.NumberColumn(format="%.2f"),
@@ -76,7 +77,6 @@ st.dataframe(T, hide_index=True, width="stretch", column_config={
     "Consommation propre stockage (kW)": st.column_config.NumberColumn(format="%.2f"),
     "Autonomie batterie pleine (h)": st.column_config.NumberColumn(format="%.1f"),
     "Tient la nuit": st.column_config.CheckboxColumn(), "Capacité batterie saisie": st.column_config.CheckboxColumn()})
-st.download_button("Télécharger le tableau (CSV)", U.csv(T), "comparaison_centrales.csv", "text/csv")
 
 if len(T) > 1:
     c1, c2 = st.columns(2)

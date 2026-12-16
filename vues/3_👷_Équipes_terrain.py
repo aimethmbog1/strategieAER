@@ -1,6 +1,7 @@
 import plotly.express as px
 import streamlit as st
 
+from utils.tableau import decrire, tableau
 from utils.data import NAVY, BLUE, GREEN, RED, CATEGORICAL
 from utils.loader import get_data
 from utils.personnel import get_effective_roster
@@ -83,10 +84,9 @@ def style_statut(v):
     return ""
 
 
-st.dataframe(style_map(view.style, style_statut, subset=["Statut"]),
-             width="stretch", hide_index=True, height=460)
-st.download_button("⬇️ Télécharger cette sélection (CSV)", view.to_csv(index=False).encode("utf-8"),
-                    "equipes_filtrées.csv", "text/csv")
+tableau(view, "equipes", "Équipes terrain par zone", "AER_equipes_terrain", hauteur=460, tri=["Antenne", "Zone", "Rôle", "Nom", "Statut"],
+        style=lambda d: style_map(d.style, style_statut, subset=["Statut"]),
+        deja=decrire({"Antenne": f_antenne, "Zone": f_zone, "Rôle": f_role, "Statut": f_statut, "Poste": f_poste, "Nom contient": f_search}))
 
 st.write("")
 c1, c2 = st.columns(2)
@@ -113,7 +113,8 @@ unassigned = unassigned_effectif
 if unassigned is not None and not unassigned.empty:
     c1, c2 = st.columns([2, 1])
     with c1:
-        st.dataframe(unassigned, width="stretch", hide_index=True, height=380)
+        tableau(unassigned, "non_affectes", "Personnel non affecté à une équipe", "AER_personnel_non_affecte", filtres=["Profil"], recherche=True,
+                hauteur=380, unite="agent(s)")
     with c2:
         if "Profil" in unassigned.columns:
             fig = px.pie(unassigned, names="Profil", hole=0.35, color_discrete_sequence=CATEGORICAL,

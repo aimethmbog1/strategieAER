@@ -8,6 +8,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
+from .tableau import tableau
 from . import gmao as g
 from .data import BLUE, GOLD, GREY, NAVY, RED
 from .storage import _charger_versionne, mettre_a_jour, registre_a_change, visite_courante
@@ -303,11 +304,8 @@ def tableau_de_bord(reg_saisies: pd.DataFrame, ref_sites: pd.DataFrame):
         pc = g.par_centrale(d, statuts, affect, auj)
         st.markdown("**Fiabilité par centrale** — MTBF : intervalle moyen entre deux jours d'incident ; à comparer entre "
                     "centrales de même technologie.")
-        st.dataframe(pc, hide_index=True, width="stretch", height=420,
-                     column_config={"Premier défaut": st.column_config.DateColumn(format="DD/MM/YYYY"),
-                                    "Dernier défaut": st.column_config.DateColumn(format="DD/MM/YYYY")})
-        st.download_button("⬇️ Exporter (CSV)", pc.to_csv(index=False, sep=";").encode("utf-8-sig"),
-                           "gmao_fiabilite_centrales.csv", "text/csv", key="gm_dl_pc")
+        tableau(pc, "gm_pc", "Fiabilité par centrale", "AER_fiabilite_centrales", recherche=True, unite="centrale(s)",
+                filtres=[c for c in ("Phase", "Région", "Responsable") if c in pc], config={"Premier défaut": st.column_config.DateColumn(format="DD/MM/YYYY"), "Dernier défaut": st.column_config.DateColumn(format="DD/MM/YYYY")})
         c1, c2 = st.columns(2)
         with c1:
             top = pc.head(20)
@@ -317,9 +315,8 @@ def tableau_de_bord(reg_saisies: pd.DataFrame, ref_sites: pd.DataFrame):
             st.plotly_chart(_fig(fig, height=560), width="stretch")
         with c2:
             st.markdown("**Défaillances récurrentes** (même matériel, même centrale, au moins 2 fois)")
-            st.dataframe(g.recurrences(d), hide_index=True, width="stretch", height=520,
-                         column_config={"Premier": st.column_config.DateColumn(format="DD/MM/YYYY"),
-                                        "Dernier": st.column_config.DateColumn(format="DD/MM/YYYY")})
+            tableau(g.recurrences(d), "gm_rec", "Défaillances récurrentes", "AER_defaillances_recurrentes", recherche=True, compact=True, hauteur=460,
+                    config={"Premier": st.column_config.DateColumn(format="DD/MM/YYYY"), "Dernier": st.column_config.DateColumn(format="DD/MM/YYYY")})
 
     # ---- 4. délais & backlog
     with onglets[3]:
@@ -349,20 +346,21 @@ def tableau_de_bord(reg_saisies: pd.DataFrame, ref_sites: pd.DataFrame):
                 st.dataframe(m.sort_values("MTTR moyen (j)", ascending=False), width="stretch")
         retard = d[d["en_retard"]].sort_values("age_j", ascending=False)
         st.markdown(f"**Défauts en attente hors délai** ({len(retard)})")
-        st.dataframe(retard[["site", "phase", "categorie", "materiel", "description", "priorite", "date_incident",
+        tableau(retard[["site", "phase", "categorie", "materiel", "description", "priorite", "date_incident",
                              "jours_prevus", "age_j", "source"]].rename(columns={
             "site": "Centrale", "phase": "Phase", "categorie": "Catégorie", "materiel": "Matériel",
             "description": "Description", "priorite": "Priorité", "date_incident": "Incident",
             "jours_prevus": "Délai prévu (j)", "age_j": "En attente depuis (j)", "source": "Journal"}),
-            hide_index=True, width="stretch", height=360,
-            column_config={"Incident": st.column_config.DateColumn(format="DD/MM/YYYY")})
+            "gm_retard", "Défauts en attente hors délai", "AER_defauts_hors_delai", filtres=["Phase", "Catégorie", "Priorité", "Journal"],
+            recherche=True, hauteur=360, classement="du plus ancien au plus récent", unite="défaut(s)", config={"Incident": st.column_config.DateColumn(format="DD/MM/YYYY")})
 
     # ---- 5. pièces
     with onglets[4]:
         p = g.pieces(d)
         st.markdown("**Besoins en pièces de rechange** — quantités affectées dans les défauts et quantités déjà remplacées "
                     "(câbles et lignes, comptés en mètres, sont exclus pour ne pas fausser les totaux)")
-        st.dataframe(p, hide_index=True, width="stretch", height=380)
+        tableau(p, "gm_pieces", "Besoins en pièces de rechange", "AER_besoins_pieces", recherche=True, tri=["Matériel"], hauteur=380, unite="matériel(s)",
+                totaux=[c for c in p.columns if pd.api.types.is_numeric_dtype(p[c]) and ("uantité" in c or "Reste" in c)])
         top = p.head(15).melt(id_vars="Matériel", value_vars=["Quantité remplacée", "Reste à remplacer"],
                               var_name="Statut", value_name="Quantité")
         fig = px.bar(top, x="Quantité", y="Matériel", color="Statut", orientation="h",
@@ -435,9 +433,6 @@ def tableau_de_bord(reg_saisies: pd.DataFrame, ref_sites: pd.DataFrame):
                 "priorite", "resultat", "date_incident", "date_achevement", "delai_resolution_j", "jours_prevus",
                 "age_j", "qte_affectee", "qte_remplacee", "code_materiel"]
         vue = d[cols].sort_values("date_incident", ascending=False)
-        st.dataframe(vue, hide_index=True, width="stretch", height=460,
-                     column_config={"date_incident": st.column_config.DateColumn("Incident", format="DD/MM/YYYY"),
-                                    "date_achevement": st.column_config.DateColumn("Achèvement", format="DD/MM/YYYY")})
-        st.caption(f"{len(vue)} défaut(s) après filtres")
-        st.download_button("⬇️ Exporter la sélection (CSV)", vue.to_csv(index=False, sep=";").encode("utf-8-sig"),
-                           "gmao_defauts.csv", "text/csv", key="gm_dl_all")
+        tableau(vue, "gm_tout", "Défauts de maintenance", "AER_defauts", recherche=True, hauteur=460, unite="défaut(s)",
+                classement="du plus récent au plus ancien", config={"date_incident": st.column_config.DateColumn("Incident", format="DD/MM/YYYY"),
+                                                                    "date_achevement": st.column_config.DateColumn("Achèvement", format="DD/MM/YYYY")})

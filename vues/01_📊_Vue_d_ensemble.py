@@ -3,6 +3,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
+from utils.tableau import tableau
 from utils.data import NAVY, BLUE, GOLD, RED, GREEN, AMBER, GREY, CATEGORICAL, STATUS_COLORS
 from utils.loader import get_data
 from utils.ui import (
@@ -112,10 +113,12 @@ with tab_general:
                 color = STATUS_COLORS.get(v, "#666")
                 return f"background-color:{color}22;color:{color};font-weight:700;text-align:center"
 
-            styler = style_map(view.style, style_ok, subset=[c for c in role_cols if c != "Statut équipe"])
-            if "Statut équipe" in view.columns:
-                styler = style_map(styler, style_statut, subset=["Statut équipe"])
-            st.dataframe(styler, width="stretch", hide_index=True, height=420)
+            def styler(d):
+                out = style_map(d.style, style_ok, subset=[c for c in role_cols if c != "Statut équipe"])
+                return style_map(out, style_statut, subset=["Statut équipe"]) if "Statut équipe" in d.columns else out
+
+            tableau(view, "grille", "Statut des équipes", "AER_statut_equipes", deja=[f"Statut = {', '.join(filt_statut)}"], style=styler,
+                    tri=["Équipe (antenne — zone)", "Statut équipe"], unite="équipe(s)", compact=True)
         else:
             st.warning("Grille introuvable dans ce classeur.")
 
@@ -141,7 +144,8 @@ with tab_general:
         min_manques = st.slider("Afficher les équipes avec au moins N postes manquants",
                                  0, int(ap["Postes manquants"].max()), 0)
         ap_view = ap[ap["Postes manquants"] >= min_manques]
-        st.dataframe(ap_view, width="stretch", hide_index=True, height=380)
+        tableau(ap_view, "plan_action", "Plan d'action — recrutement et redéploiement", "AER_plan_action_equipes", recherche=True,
+                deja=[f"au moins {min_manques} poste(s) manquant(s)"], unite="équipe(s)")
     else:
         st.info("Plan d'action non trouvé dans ce classeur (ajouté dans les versions récentes).")
 

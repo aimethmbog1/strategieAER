@@ -1,5 +1,4 @@
 import html
-import io
 from datetime import timedelta
 
 import pandas as pd
@@ -8,6 +7,7 @@ import streamlit as st
 from dc import depot, exploitation as ex, modele, notifications
 from dc.regles import format_duree, prochain_palier
 from dc.ui import (COULEURS, ICONES, ROLES_INSPECTION, bandeau, colorer_severite, exiger_lecture, initialiser, peut, style)
+from utils.tableau import decrire, tableau
 from utils.ui import PAGE_ICON, inject_base_style, kpi_row, render_sidebar_footer, section_title
 
 st.set_page_config(page_title="Data Center — alertes — AER", page_icon=PAGE_ICON, layout="wide")
@@ -200,13 +200,11 @@ with t_hist:
                      "systeme": "Système", "origine": "Origine", "acquittee_par": "Acquittée par",
                      "acq": "Délai d'acquittement", "resolue_par": "Résolue par", "res": "Délai de résolution",
                      "resolution": "Résolution", "description": "Description"})
-        st.caption(f"{len(vue)} alerte(s).")
-        st.dataframe(vue.style.map(colorer_severite, subset=["Sévérité"]), hide_index=True, width="stretch", height=440,
-                     column_config={"Émise le": st.column_config.DatetimeColumn(format="DD/MM/YYYY HH:mm"),
-                                    "Objet": st.column_config.TextColumn(width="large")})
-        buf = io.BytesIO()
-        vue.to_excel(buf, index=False)
-        st.download_button("⬇️ Exporter (Excel)", buf.getvalue(), "alertes_data_center.xlsx", key="dcal_h_dl")
+        tableau(vue, "dcal_liste", "Alertes du Data Center", "AER_DC_alertes", recherche=True, hauteur=440, unite="alerte(s)",
+                deja=decrire({"Depuis le": f"{d0:%d/%m/%Y}", "Sévérité": fs, "Statut": ft, "Système": fy}),
+                tri=["Objet", "Équipement", "Système", "Sévérité", "Statut", "Acquittée par"],
+                style=lambda d: d.style.map(colorer_severite, subset=["Sévérité"]),
+                config={"Émise le": st.column_config.DatetimeColumn(format="DD/MM/YYYY HH:mm"), "Objet": st.column_config.TextColumn(width="large")})
 
 # ============================================================================= NOTIFICATIONS
 with t_not:
@@ -235,11 +233,11 @@ with t_not:
         st.info("Aucune notification émise.")
     else:
         nt["horodatage"] = pd.to_datetime(nt["horodatage"])
-        st.dataframe(nt[["horodatage", "alerte_id", "evenement_id", "niveau", "canal", "destinataire", "statut", "detail"]]
+        tableau(nt[["horodatage", "alerte_id", "evenement_id", "niveau", "canal", "destinataire", "statut", "detail"]]
                      .rename(columns={"horodatage": "Date", "alerte_id": "Alerte n°", "evenement_id": "Main courante n°",
                                       "niveau": "Niveau", "canal": "Canal", "destinataire": "Destinataire",
                                       "statut": "Statut", "detail": "Détail"}),
-                     hide_index=True, width="stretch", height=360,
-                     column_config={"Date": st.column_config.DatetimeColumn(format="DD/MM/YYYY HH:mm:ss")})
+                     "dcal_notif", "Journal des notifications", "AER_DC_notifications", filtres=["Niveau", "Canal", "Statut"], recherche=True, hauteur=360,
+                     unite="notification(s)", config={"Date": st.column_config.DatetimeColumn(format="DD/MM/YYYY HH:mm:ss")})
 
 render_sidebar_footer("")

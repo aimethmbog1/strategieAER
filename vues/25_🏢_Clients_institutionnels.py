@@ -1,10 +1,10 @@
-import io
 import re
 
 import pandas as pd
 import plotly.express as px
 import streamlit as st
 
+from utils.tableau import classeur, decrire, tableau
 from utils import clients_inst as ci
 from utils.auth import peut_modifier
 from utils.data import BLUE, GOLD, NAVY, RED
@@ -201,12 +201,11 @@ with t_saisie:
             v = v[v["facture_id"].isna() == (ff == "Non facturées")]
         v = v.assign(client=v["client"].map(nomc)).sort_values("date", ascending=False)
         st.caption(f"{len(v)} opération(s) · {M(v['montant_ht'].sum())} HT")
-        st.dataframe(v, hide_index=True, width="stretch", height=420,
-                     column_config={"date": st.column_config.DateColumn(format="DD/MM/YYYY"),
-                                    "montant_ht": st.column_config.NumberColumn("Montant HT", format="localized")})
-        buf = io.BytesIO()
-        v.to_excel(buf, index=False)
-        st.download_button("⬇️ Exporter (Excel)", buf.getvalue(), "operations_clients_institutionnels.xlsx", key="ci_l_dl")
+        tableau(v, "ci_ops", "Opérations des clients institutionnels", "AER_operations_clients_institutionnels", recherche=True, unite="opération(s)",
+                deja=decrire({"Client": [nomc(x) for x in fc], "Type": ft, "Facturation": "" if ff == "Toutes" else ff}), totaux=["montant_ht"],
+                classement="de la plus récente à la plus ancienne",
+                config={"date": st.column_config.DateColumn(format="DD/MM/YYYY"),
+                        "montant_ht": st.column_config.NumberColumn("Montant HT", format="localized")})
         libres = op[op["facture_id"].isna()]
         if len(libres) and edit:
             with st.expander("🗑️ Supprimer une opération non facturée (erreur de saisie)"):
@@ -271,14 +270,16 @@ with t_fact:
                 v = v[v["client"].isin(fc)]
             if fst:
                 v = v[v["statut"].apply(lambda s: any(s.startswith(x) or x in s for x in fst))]
-            st.dataframe(v.assign(client=v["client"].map(nomc)).sort_values("date", ascending=False)[[
+            tableau(v.assign(client=v["client"].map(nomc)).sort_values("date", ascending=False)[[
                 "id", "date", "client", "objet", "montant_ht", "montant_tva", "montant_ttc", "paye", "reste", "echeance",
-                "statut", "retard_j"]], hide_index=True, width="stretch", height=360,
-                column_config={**{c: st.column_config.NumberColumn(format="localized") for c in
-                                  ["montant_ht", "montant_tva", "montant_ttc", "paye", "reste"]},
-                               "date": st.column_config.DateColumn(format="DD/MM/YYYY"),
-                               "echeance": st.column_config.DateColumn("Échéance", format="DD/MM/YYYY"),
-                               "retard_j": st.column_config.NumberColumn("Retard (j)")})
+                "statut", "retard_j"]], "ci_fact", "Factures émises", "AER_factures", hauteur=360, unite="facture(s)",
+                deja=decrire({"Client": [nomc(x) for x in fc], "Statut": fst}), classement="de la plus récente à la plus ancienne",
+                totaux=["montant_ht", "montant_tva", "montant_ttc", "paye", "reste"],
+                config={**{c: st.column_config.NumberColumn(format="localized") for c in
+                           ["montant_ht", "montant_tva", "montant_ttc", "paye", "reste"]},
+                        "date": st.column_config.DateColumn(format="DD/MM/YYYY"),
+                        "echeance": st.column_config.DateColumn("Échéance", format="DD/MM/YYYY"),
+                        "retard_j": st.column_config.NumberColumn("Retard (j)")})
             c1, c2 = st.columns([3, 2])
             lab = {f"{r.id} — {nomc(r.client)} — {M(r.montant_ttc)} — {r.statut}": r.id for r in fs[::-1].itertuples()}
             fid = lab[c1.selectbox("Facture", list(lab), key="fe_sel")]
@@ -332,9 +333,10 @@ with t_pay:
             ok(f"Paiement de {M(mt)} enregistré sur {fid}.")
     if len(pay):
         section_title("PAIEMENTS REÇUS")
-        st.dataframe(pay.assign(client=pay["client"].map(nomc)).sort_values("date", ascending=False), hide_index=True,
-                     width="stretch", column_config={"date": st.column_config.DateColumn(format="DD/MM/YYYY"),
-                                                     "montant": st.column_config.NumberColumn(format="localized")})
+        tableau(pay.assign(client=pay["client"].map(nomc)).sort_values("date", ascending=False), "ci_pay", "Paiements reçus", "AER_paiements",
+                filtres=["client", "mode"], recherche=True, hauteur=None, totaux=["montant"], unite="paiement(s)",
+                classement="du plus récent au plus ancien", config={"date": st.column_config.DateColumn(format="DD/MM/YYYY"),
+                                                                    "montant": st.column_config.NumberColumn(format="localized")})
 
 # ============================================================================= RELEVÉ
 with t_rel:
@@ -354,12 +356,10 @@ with t_rel:
     st.dataframe(mv, hide_index=True, width="stretch", height=380,
                  column_config={"Date": st.column_config.DateColumn(format="DD/MM/YYYY"),
                                 **{c: st.column_config.NumberColumn(format="localized") for c in ["Débit", "Crédit", "Solde"]}})
-    buf = io.BytesIO()
-    with pd.ExcelWriter(buf) as xw:
-        mv.to_excel(xw, sheet_name="Relevé", index=False)
-        o.to_excel(xw, sheet_name="Opérations", index=False)
-        ff.to_excel(xw, sheet_name="Factures", index=False)
-    st.download_button(f"⬇️ Relevé de compte {nomc(cli)} (Excel)", buf.getvalue(), f"releve_{cli}_{auj:%Y%m%d}.xlsx", key="rl_dl")
+    st.download_button(f"📗 Relevé de compte {nomc(cli)} (Excel mis en forme)",
+                       lambda mv=mv, o=o, ff=ff, cli=cli: classeur({"Relevé": mv, "Opérations": o, "Factures": ff}, f"Relevé de compte {nomc(cli)}",
+                                        totaux=["Débit", "Crédit", "montant_ht", "montant_tva", "montant_ttc", "paye", "reste"]),
+                       f"releve_{cli}_{auj:%Y%m%d}.xlsx", key="rl_dl", type="primary", disabled=mv.empty and o.empty)
 
 # ============================================================================= CLIENTS
 with t_cli:

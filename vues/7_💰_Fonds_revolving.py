@@ -5,6 +5,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
+from utils.tableau import decrire, tableau
 from utils.data import NAVY, BLUE, GOLD, RED, GREEN, AMBER, CATEGORICAL
 from utils.ui import PAGE_ICON, inject_base_style, section_title, plotly_base_layout, kpi_row, render_sidebar_footer
 from utils.loader import get_data
@@ -81,10 +82,8 @@ kpi_row([
 
 sc1, sc2 = st.columns([1.3, 1])
 with sc1:
-    st.dataframe(staff_view, width="stretch", hide_index=True, height=420)
-    st.download_button("⬇️ Télécharger la liste du personnel (CSV)",
-                        staff.to_csv(index=False).encode("utf-8"),
-                        "personnel_fonds_revolving.csv", "text/csv")
+    tableau(staff_view, "fr_agents", "Personnel de suivi du fonds revolving", "AER_personnel_fonds_revolving", unite="agent(s)", compact=True,
+            deja=decrire({"Délégation régionale": f_region, "Délégation commerciale": f_zone, "Agent contient": f_agent_search}))
 with sc2:
     by_region = staff.groupby("Délégation régionale", as_index=False)["Agent"].count()
     by_region.columns = ["Délégation régionale", "Nombre d'agents"]
@@ -260,6 +259,8 @@ else:
     st.dataframe(by_agent, width="stretch", hide_index=True)
 
     with st.expander("📄 Détail des dossiers avec montants calculés"):
-        st.dataframe(view, width="stretch", hide_index=True, height=400)
+        tableau(view, "fr_dossiers", "Dossiers du fonds revolving", "AER_dossiers_fonds_revolving", recherche=True, unite="dossier(s)",
+                filtres=["Délégation régionale", "Agent en charge", "Statut"],
+                totaux=[c for c in ("Montant à rembourser (FCFA)", "Montant remboursé à ce jour (FCFA)", "Solde restant dû (FCFA)") if c in view])
 
 render_sidebar_footer(data.generated_on if data else "")

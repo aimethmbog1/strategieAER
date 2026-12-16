@@ -1,5 +1,6 @@
 import streamlit as st
 
+from utils.tableau import tableau
 from utils.alertes import GRAVITES, calculer_alertes, envoyer_recapitulatif, smtp_configure
 from utils.auth import journaliser, peut_modifier
 from utils.data import RED, AMBER, BLUE, GREY
@@ -46,14 +47,11 @@ kpi_row([(g, str(int((al["Gravité"] == g).sum())) if not al.empty else "0", Non
 if al.empty:
     st.success("Aucune alerte avec les seuils actuels.")
 else:
-    f = st.multiselect("Domaines", sorted(al["Domaine"].unique()))
-    v = al[al["Domaine"].isin(f)] if f else al
     coul = {"Critique": f"background-color:#FBE4E4;color:{RED};font-weight:700",
             "Élevée": f"background-color:#FBEEDD;color:{AMBER};font-weight:700",
             "Moyenne": f"color:{BLUE};font-weight:600", "Information": f"color:{GREY}"}
-    st.dataframe(style_map(v.style, lambda x: coul.get(x, ""), subset=["Gravité"]), width="stretch", hide_index=True,
-                 height=min(80 + 36 * len(v), 600))
-    st.download_button("⬇️ Exporter les alertes (CSV)", v.to_csv(index=False).encode("utf-8"), "alertes_aer.csv", "text/csv")
+    v = tableau(al, "alertes", "Alertes", "AER_alertes", filtres=["Gravité", "Domaine"], recherche=True, tri=["Domaine", "Objet", "Gravité"],
+            style=lambda d: style_map(d.style, lambda x: coul.get(x, ""), subset=["Gravité"]), hauteur=min(80 + 36 * len(al), 600), unite="alerte(s)")
 
     section_title("ENVOI DU RÉCAPITULATIF PAR COURRIEL")
     if not smtp_configure():

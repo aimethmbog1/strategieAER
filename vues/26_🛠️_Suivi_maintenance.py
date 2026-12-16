@@ -1,10 +1,10 @@
 import html
-import io
 
 import pandas as pd
 import plotly.express as px
 import streamlit as st
 
+from utils.tableau import classeur, tableau
 from utils import gmao_core as gc
 from utils import gmao_indicateurs as gi
 from utils import gmao_suivi as gs
@@ -124,9 +124,11 @@ with t_vue:
                              placeholder="Choisir un état…")
         if e_sel:
             lst = s[(s["etat"] == e_sel) & s["phase"].isin(["Phase 1", "Phase 2"])]
-            c2.dataframe(lst[["site", "phase", "region", "zone", "kwc", "cause", "responsable"]].rename(columns={
+            with c2:
+                tableau(lst[["site", "phase", "region", "zone", "kwc", "cause", "responsable"]].rename(columns={
                 "site": "Centrale", "phase": "Phase", "region": "Région", "zone": "Zone", "kwc": "kWc",
-                "cause": "Cause déclarée", "responsable": "Responsable"}), hide_index=True, width="stretch", height=260)
+                "cause": "Cause déclarée", "responsable": "Responsable"}), "sm_etat_liste", f"Centrales — {e_sel}", "AER_centrales_par_etat",
+                        recherche=True, hauteur=260, totaux=["kWc"], unite="centrale(s)")
 
     # ---- réhabilitation
     st.info("**Réhabilitation — à compléter.** Le programme de chaque site (Exclue, Réhabilitation PH1, PH2, PH2+, PH3), "
@@ -154,11 +156,11 @@ with t_vue:
         if sc.empty:
             st.info("Aucun site en service dans la sélection.")
         else:
-            st.dataframe(sc.head(50)[["Site", "Région", "kWc", "Points", "Motifs", "Responsable"]], hide_index=True,
-                         width="stretch", height=330,
-                         column_config={"Points": st.column_config.ProgressColumn("Points", format="%d", min_value=0,
-                                                                                  max_value=int(max(sc["Points"].max(), 1))),
-                                        "Motifs": st.column_config.TextColumn(width="large")})
+            tableau(sc[["Site", "Région", "kWc", "Points", "Motifs", "Responsable"]], "sm_exposes", "Sites en service les plus exposés à un arrêt",
+                    "AER_sites_exposes", compact=True, hauteur=330, limite=50, tri=["Site", "Région", "Responsable"], classement="points décroissants",
+                    unite="site(s)", config={"Points": st.column_config.ProgressColumn("Points", format="%d", min_value=0,
+                                                                                       max_value=int(max(sc["Points"].max(), 1))),
+                                             "Motifs": st.column_config.TextColumn(width="large")})
         st.caption(
             f"Classement d'aide au tri, pas une mesure. Fiches ouvertes depuis moins de {poids['fenetre_mois']} mois : "
             f"URGENT {poids['fiche']['URGENT']}, CRITIQUE {poids['fiche']['CRITIQUE']}, MAJEUR {poids['fiche']['MAJEUR']}, "
@@ -173,8 +175,9 @@ with t_vue:
         if rem.empty:
             st.success("Aucun site à l'arrêt ou en service partiel dans la sélection.")
         else:
-            st.dataframe(rem[["Site", "Phase", "Région", "kWc", "État", "Cause déclarée", "Suivi"]], hide_index=True,
-                         width="stretch", height=330)
+            tableau(rem[["Site", "Phase", "Région", "kWc", "État", "Cause déclarée", "Suivi"]], "sm_remettre", "Sites à remettre en service",
+                    "AER_sites_a_remettre_en_service", compact=True, hauteur=330, tri=["Site", "Région", "Phase", "État"], totaux=["kWc"],
+                    unite="site(s)")
         st.caption("Toutes les centrales de Phases 1 et 2 à l'arrêt ou en service partiel sont listées : sans le "
                    "programme de réhabilitation, les sites de Phase 1 en attente ne peuvent pas être mis à part. "
                    "Suivi : fiches ouvertes et âge de la plus ancienne.")
@@ -187,9 +190,9 @@ with t_vue:
     else:
         st.warning(f"{ins['cle_site'].nunique()} site(s) déclaré(s) en service présentent un indice d'arrêt : à vérifier "
                    "auprès du responsable de zone, puis à corriger (état du site ou clôture de la fiche).")
-        st.dataframe(ins[["Site", "Région", "État déclaré", "Indice", "Date de l'indice"]], hide_index=True, width="stretch",
-                     column_config={"Date de l'indice": st.column_config.DateColumn(format="DD/MM/YYYY"),
-                                    "Indice": st.column_config.TextColumn(width="large")})
+        tableau(ins[["Site", "Région", "État déclaré", "Indice", "Date de l'indice"]], "sm_interruptions", "Interruptions peut-être non signalées",
+                "AER_interruptions_a_verifier", filtres=["Région", "État déclaré"], recherche=True, hauteur=None, tri=["Site", "Région", "État déclaré"],
+                config={"Date de l'indice": st.column_config.DateColumn(format="DD/MM/YYYY"), "Indice": st.column_config.TextColumn(width="large")})
     st.caption("Indices recherchés : une fiche encore ouverte a constaté le site à l'arrêt il y a moins de "
                f"{int(gs.reglage('interruption_jours', 90))} jours ; la supervision n'a plus de donnée depuis plus de "
                f"{seuil_sup} jours (pour les seules centrales dont des mesures de supervision sont importées).")
@@ -302,12 +305,11 @@ with t_vue:
             st.caption("Câbles et lignes (en mètres) exclus : unités non comparables aux pièces."
                        + (f" {k['materiel_non_renseigne']} fiche(s) n'indiquent pas le matériel : elles sont regroupées "
                           "sous « Non renseigné » et sont à corriger." if k["materiel_non_renseigne"] else ""))
-        buf = io.BytesIO()
-        with pd.ExcelWriter(buf) as xl:
-            f.drop(columns=["cle_site", "mois"]).to_excel(xl, sheet_name="Fiches", index=False)
-            sc.drop(columns=["cle_site"]).to_excel(xl, sheet_name="Sites exposés", index=False) if len(sc) else None
-            gi.a_remettre_en_service(s, f0).drop(columns=["cle_site"]).to_excel(xl, sheet_name="À remettre en service", index=False)
-        st.download_button("⬇️ Exporter les fiches et les priorités (Excel)", buf.getvalue(), "suivi_maintenance.xlsx", key="sm_dl")
+        st.download_button(
+            "📗 Exporter les fiches et les priorités (Excel mis en forme)",
+            lambda f=f, sc=sc, s=s, f0=f0: classeur({"Fiches": f.drop(columns=["cle_site", "mois"]), **({"Sites exposés": sc.drop(columns=["cle_site"])} if len(sc) else {}),
+                              "À remettre en service": gi.a_remettre_en_service(s, f0).drop(columns=["cle_site"])}, "Suivi de la maintenance"),
+            "suivi_maintenance.xlsx", key="sm_dl", type="primary")
 
     if absents_ref:
         with st.expander(f"🧪 Qualité des données : {len(absents_ref)} centrale(s) des journaux absentes du référentiel"):

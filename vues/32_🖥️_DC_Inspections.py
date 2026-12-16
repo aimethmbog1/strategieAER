@@ -1,5 +1,4 @@
 import base64
-import io
 from datetime import timedelta
 
 import pandas as pd
@@ -7,6 +6,7 @@ import streamlit as st
 
 from dc import analyse, depot, modele
 from dc.ui import ROLES_INSPECTION, bandeau, colorer_severite, exiger_lecture, initialiser, peut, style
+from utils.tableau import decrire, tableau
 from utils.auth import utilisateur
 from utils.ui import PAGE_ICON, inject_base_style, kpi_row, render_sidebar_footer, section_title
 
@@ -155,14 +155,15 @@ with t_hist:
             r = r[r["Équipement"].isin(fe)]
         if fsv:
             r = r[r["severite"].isin(fsv)]
-        st.caption(f"{r['inspection_id'].nunique()} inspection(s), {len(r)} relevé(s).")
+        st.caption(f"{r['inspection_id'].nunique()} inspection(s).")
         vue = r.sort_values(["date", "id"], ascending=False)[[
             "date", "Équipement", "phase", "point", "statut", "valeur", "severite", "commentaire", "inspecteur", "photo_nom"]]
-        st.dataframe(vue.rename(columns={"date": "Date", "phase": "Phase", "point": "Contrôle", "statut": "Statut",
-                                         "valeur": "Valeur", "severite": "Sévérité", "commentaire": "Commentaire",
-                                         "inspecteur": "Inspecteur", "photo_nom": "Photo"})
-                     .style.map(colorer_severite, subset=["Sévérité"]), hide_index=True, width="stretch", height=420,
-                     column_config={"Date": st.column_config.DatetimeColumn(format="DD/MM/YYYY HH:mm")})
+        tableau(vue.rename(columns={"date": "Date", "phase": "Phase", "point": "Contrôle", "statut": "Statut", "valeur": "Valeur", "severite": "Sévérité",
+                                    "commentaire": "Commentaire", "inspecteur": "Inspecteur", "photo_nom": "Photo"}),
+                "dch_liste", "Inspections du Data Center", "AER_DC_inspections", recherche=True, unite="relevé(s)", classement="du plus récent au plus ancien",
+                deja=decrire({"Depuis le": f"{d0:%d/%m/%Y}", "Équipement": fe, "Sévérité": fsv}),
+                style=lambda d: d.style.map(colorer_severite, subset=["Sévérité"]),
+                config={"Date": st.column_config.DatetimeColumn(format="DD/MM/YYYY HH:mm")})
         avec_photo = r[r["photo_nom"].notna()]
         if len(avec_photo):
             lab = {f"{x.Équipement} — {x.point} ({pd.Timestamp(x.date):%d/%m/%Y})": x.id for x in avec_photo.itertuples()}
@@ -170,9 +171,6 @@ with t_hist:
             if ch:
                 nom, b64 = depot.photo(int(lab[ch]))
                 st.image(base64.b64decode(b64), caption=nom, width=420)
-        buf = io.BytesIO()
-        vue.to_excel(buf, index=False)
-        st.download_button("⬇️ Exporter (Excel)", buf.getvalue(), "inspections_data_center.xlsx", key="dch_dl")
         with st.expander("Signatures des inspections"):
             st.dataframe(ins.assign(Équipement=ins["equipement_id"].map(codes))[
                 ["id", "date", "Équipement", "inspecteur", "signature", "observations"]], hide_index=True, width="stretch")

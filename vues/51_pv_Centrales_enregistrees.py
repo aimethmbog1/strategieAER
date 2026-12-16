@@ -2,6 +2,7 @@
 import pandas as pd
 import streamlit as st
 
+from utils.tableau import tableau
 from utils import pv_perf_ui as U
 from utils.auth import peut_modifier
 from utils.ui import PAGE_ICON, inject_base_style, section_title
@@ -37,7 +38,8 @@ if cles:
               U.carte("Ménages couverts", U.fr(T["Ménages"].sum(), 0) if T["Ménages"].notna().any() else "—", "selon les fiches", U.NAVY),
               U.carte("Fiches incomplètes", str(int((T["Ménages"].fillna(0) <= 0).sum())), "nombre de ménages non saisi", U.AMBER)], 4)
     section_title("Liste des centrales")
-    st.dataframe(T, hide_index=True, width="stretch", column_config={
+    tableau(T, "pvp_bib", "Centrales enregistrées", "AER_centrales_enregistrees", filtres=["Région", "Phase", "Tranche"], recherche=True, hauteur=None,
+            unite="centrale(s)", totaux=["Ménages"], config={
         "Couverture": st.column_config.ProgressColumn(format="percent", min_value=0, max_value=1),
         "PV (kWh/j, 30 j)": st.column_config.NumberColumn(format="%.1f"),
         "Consommation (kWh/j, 30 j)": st.column_config.NumberColumn(format="%.1f"),

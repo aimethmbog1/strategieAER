@@ -5,6 +5,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
+from utils.tableau import decrire, tableau
 from utils import gmao as gj
 from utils import gmao_core as gc
 from utils import gmao_ui
@@ -212,8 +213,9 @@ def module_di():
     with t2:
         f = st.multiselect("Statut", gc.STATUTS_DI, default=["Nouvelle"], key="di_f")
         v = di[di["statut"].isin(f)] if f else di
-        st.dataframe(v.sort_values("date", ascending=False).drop(columns=["site_id"]), hide_index=True, width="stretch",
-                     height=320, column_config={"date": st.column_config.DatetimeColumn("Date", format="DD/MM/YYYY HH:mm")})
+        tableau(v.sort_values("date", ascending=False).drop(columns=["site_id"]), "di_liste", "Demandes d'intervention", "AER_demandes_intervention",
+                recherche=True, deja=decrire({"Statut": f}), hauteur=320, classement="de la plus récente à la plus ancienne", unite="demande(s)",
+                config={"date": st.column_config.DatetimeColumn("Date", format="DD/MM/YYYY HH:mm")})
         nouvelles = di[di["statut"] == "Nouvelle"]
         if not nouvelles.empty:
             st.markdown("**Traiter une demande**")
@@ -259,16 +261,14 @@ def module_bi():
         if fq:
             v = v[v.astype(str).apply(lambda s: s.str.contains(fq, case=False, regex=False)).any(axis=1)]
         v = gc.couts_bi(v)
-        st.caption(f"{len(v)} bon(s) d'intervention")
-        st.dataframe(v.sort_values("id", ascending=False)[[
+        tableau(v.sort_values("id", ascending=False)[[
             "id", "site", "type", "priorite", "statut", "systeme", "description", "date_prevue", "equipe", "chef",
-            "centrale_arret", "temps_arret_h", "cout_total", "origine"]], hide_index=True, width="stretch", height=420,
-            column_config={"date_prevue": st.column_config.DateColumn("Prévu le", format="DD/MM/YYYY"),
-                           "centrale_arret": st.column_config.CheckboxColumn("Arrêt"),
-                           "cout_total": st.column_config.NumberColumn("Coût (FCFA)", format="localized")})
-        buf = io.BytesIO()
-        v.to_excel(buf, index=False)
-        st.download_button("⬇️ Exporter (Excel)", buf.getvalue(), "bons_intervention.xlsx", key="bi_dl")
+            "centrale_arret", "temps_arret_h", "cout_total", "origine"]], "bi_liste", "Bons d'intervention", "AER_bons_intervention",
+            config={"date_prevue": st.column_config.DateColumn("Prévu le", format="DD/MM/YYYY"),
+                    "centrale_arret": st.column_config.CheckboxColumn("Arrêt"),
+                    "cout_total": st.column_config.NumberColumn("Coût (FCFA)", format="localized")},
+            deja=decrire({"Statut": fs, "Type": ft, "Priorité": fp, "Équipe": fe, "Recherche": fq}), unite="bon(s)",
+            classement="du plus récent au plus ancien", totaux=["cout_total", "temps_arret_h"], feuilles=lambda _, v=v: {"Toutes les colonnes": v})
         aff = v[v["statut"].isin(gc.STATUTS_BI_OUVERTS)]
         if not aff.empty:
             with st.expander(f"👷 Affecter en masse les {len(aff)} BI ouverts affichés"):
@@ -574,8 +574,9 @@ def module_planning():
         retard = bi[bi["statut"].isin(gc.STATUTS_BI_OUVERTS) & (bi["date_prevue"] < auj)]
         st.markdown(f"**BI en retard sur la date prévue : {len(retard)}**")
         if not retard.empty:
-            st.dataframe(retard[["id", "site", "type", "priorite", "statut", "date_prevue", "equipe"]], hide_index=True,
-                         width="stretch", column_config={"date_prevue": st.column_config.DateColumn(format="DD/MM/YYYY")})
+            tableau(retard[["id", "site", "type", "priorite", "statut", "date_prevue", "equipe"]], "bi_retard", "Bons d'intervention en retard",
+                    "AER_BI_en_retard", filtres=["type", "priorite", "equipe"], recherche=True, hauteur=None, unite="bon(s)",
+                    config={"date_prevue": st.column_config.DateColumn(format="DD/MM/YYYY")})
     with t2:
         plans = gc.table("gmao_plans")
         if not plans.empty:
@@ -681,8 +682,9 @@ def module_achats():
             st.session_state["_da_n"] = n + 1
             ok("Demande d'achat enregistrée.")
     with t2:
-        st.dataframe(ach.sort_values("date", ascending=False), hide_index=True, width="stretch", height=320,
-                     column_config={"montant": st.column_config.NumberColumn(format="localized")})
+        tableau(ach.sort_values("date", ascending=False), "ach_liste", "Demandes d'achat", "AER_achats", filtres=["statut", "fournisseur"], recherche=True,
+                hauteur=320, totaux=["montant"], classement="de la plus récente à la plus ancienne", unite="achat(s)",
+                config={"montant": st.column_config.NumberColumn(format="localized")})
         enc = ach[~ach["statut"].isin(["Reçue", "Annulée"])]
         if not enc.empty:
             c1, c2, c3 = st.columns([3, 2, 1])
@@ -724,7 +726,7 @@ def module_ressources():
                            "BI clôturés (30 j)": int((clos30["equipe"] == eq).sum()),
                            "Centrales visitées (total)": bi.loc[bi["equipe"] == eq, "site_id"].nunique()})
         tab = pd.DataFrame(lignes)
-        st.dataframe(tab, hide_index=True, width="stretch", height=420)
+        tableau(tab, "eq_charge", "Équipes de maintenance", "AER_equipes_maintenance", unite="équipe(s)")
         if tab["BI ouverts"].sum():
             fig = px.bar(tab[tab["BI ouverts"] > 0], x="Équipe", y="Heures planifiées", color="BI en retard",
                          color_continuous_scale="Reds", title="Charge des équipes")

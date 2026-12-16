@@ -4,6 +4,7 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
+from utils.tableau import tableau
 from utils.data import NAVY, RED, GREEN, AMBER
 from utils.loader import get_data
 from utils.storage import mettre_a_jour, session_ou_stockage
@@ -129,8 +130,9 @@ section_title("ÉTAT DES CENTRALES")
 couleurs = {"Opérationnelle": f"color:{GREEN};font-weight:600", "Dégradée": f"color:{AMBER};font-weight:600",
             "Silencieuse": f"color:{RED};font-weight:600"}
 synth = synth.sort_values(["État", "Disponibilité (%)"], ascending=[False, True])
-st.dataframe(style_map(synth.style, lambda x: couleurs.get(x, ""), subset=["État"]), width="stretch", hide_index=True,
-             column_config={"Dernière donnée": st.column_config.DateColumn(format="DD/MM/YYYY")})
+tableau(synth, "sup_etat", "État des centrales supervisées", "AER_etat_centrales", filtres=["État"], recherche=True, hauteur=None, unite="centrale(s)",
+        style=lambda d: style_map(d.style, lambda x: couleurs.get(x, ""), subset=["État"]),
+        config={"Dernière donnée": st.column_config.DateColumn(format="DD/MM/YYYY")})
 
 section_title("PRODUCTION JOURNALIÈRE")
 choix = st.multiselect("Centrales", sorted(v["Centrale"].unique()), default=sorted(v["Centrale"].unique())[:5])
@@ -138,7 +140,5 @@ if choix:
     fig = px.line(v[v["Centrale"].isin(choix)], x="Date", y="Production (kWh)", color="Centrale",
                   title="Production journalière (kWh)")
     st.plotly_chart(plotly_base_layout(fig, height=380), width="stretch")
-st.download_button("⬇️ Exporter l'état des centrales (CSV)", synth.to_csv(index=False).encode("utf-8"),
-                   "etat_centrales.csv", "text/csv")
 
 render_sidebar_footer(data.generated_on if data else "")

@@ -5,6 +5,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
+from utils.tableau import tableau as tableau_liste
 from utils.storage import charger_fichiers, enregistrer_fichiers, registre_a_change, version_base
 from utils.parametres import memoriser, valeur
 from utils.ui import inject_base_style, BarreChargement  # thème de l'application + contrôle d'accès
@@ -235,7 +236,8 @@ if df is None:
         affichage_ref = sites_ref[colonnes_aff].rename(columns=renommage)
         tri = [c for c in ["Région", "Localité"] if c in affichage_ref.columns]
         affichage_ref = affichage_ref.sort_values(tri) if tri else affichage_ref
-        st.dataframe(affichage_ref, width="stretch", hide_index=True, height=450)
+        tableau_liste(affichage_ref, "cpt_ref", "Localités officielles du parc solaire", "AER_localites_officielles", hauteur=450, recherche=True,
+                filtres=["Antenne", "Région", "Département"], classement="région, puis localité", unite="localité(s)")
     st.stop()
 
 if df.empty:
@@ -675,12 +677,10 @@ if nav_actif == "localite":
             tableau["Compteurs solaires"] = tableau["Compteurs solaires"].fillna(0).astype(int)
         tableau = tableau.sort_values("Compteurs", ascending=False).reset_index()
         tableau.columns = ["Localité"] + list(tableau.columns[1:])
-        st.dataframe(
-            tableau, width="stretch", hide_index=True,
-            column_config={"Dernière_période": st.column_config.DateColumn("Dernière période", format="MM/YYYY")},
-        )
-        st.download_button("⬇️ Télécharger ce tableau (CSV)", tableau.to_csv(index=False).encode("utf-8"),
-                            "compteurs_par_localite.csv", "text/csv", key="cpt_dl_localite")
+        tableau_liste(tableau, "cpt_loc", "Compteurs par localité", "AER_compteurs_par_localite", recherche=True, tri=["Localité"],
+                      classement="nombre de compteurs, décroissant", unite="localité(s)",
+                      totaux=[c for c in ("Compteurs", "Compteurs solaires") if c in tableau],
+                      config={"Dernière_période": st.column_config.DateColumn("Dernière période", format="MM/YYYY")})
 
 # -----------------------------------------------------------------------
 # Par période
@@ -750,9 +750,8 @@ if nav_actif == "periode":
         st.write("")
         section_title("TABLEAU DÉTAILLÉ")
         tableau_p = par_bucket.rename(columns={"bucket": "Période"})
-        st.dataframe(tableau_p, width="stretch", hide_index=True)
-        st.download_button("⬇️ Télécharger ce tableau (CSV)", tableau_p.to_csv(index=False).encode("utf-8"),
-                            "compteurs_par_periode.csv", "text/csv", key="cpt_dl_periode")
+        tableau_liste(tableau_p, "cpt_per", f"Nouvelles installations par {granularite.lower()}", "AER_compteurs_par_periode", tri=[], hauteur=None,
+                      classement="chronologique", totaux=["Nouvelles installations"], unite="période(s)")
 
 # -----------------------------------------------------------------------
 # Croisement localité × période
@@ -790,11 +789,9 @@ if nav_actif == "croisement":
         fig = plotly_base_layout(fig, height=max(360, 28 * len(pivot)), legend=False)
         st.plotly_chart(fig, width="stretch")
         with st.expander("📋 Voir le tableau croisé", expanded=(len(localites_crois) > 12)):
-            st.dataframe(pivot.astype(int), width="stretch", height=min(600, 38 * (len(pivot) + 1)))
-            suffixe_fichier = "toutes_localites" if len(localites_crois) > 12 else "top12"
-            st.download_button("⬇️ Télécharger ce tableau croisé (CSV)", pivot.astype(int).to_csv().encode("utf-8"),
-                                f"compteurs_localite_x_periode_{suffixe_fichier}.csv", "text/csv",
-                                key="cpt_dl_croisement")
+            tableau_liste(pivot.astype(int).rename_axis("Localité").reset_index(), "cpt_croise", "Compteurs par localité et par période",
+                          f"AER_compteurs_localite_periode_{'toutes' if len(localites_crois) > 12 else 'top12'}", recherche=True, tri=["Localité"],
+                          hauteur=min(600, 38 * (len(pivot) + 1)), totaux=list(pivot.columns), unite="localité(s)")
 
 # -----------------------------------------------------------------------
 # Par phase du projet
@@ -916,12 +913,9 @@ if nav_actif == "phase":
         format_colonne = "%Y" if granularite_phase == "Année" else "%m/%Y"
         pivot_phase.columns = [c.strftime(format_colonne) for c in pivot_phase.columns]
         with st.expander("📋 Voir le tableau croisé phase × période", expanded=True):
-            st.dataframe(pivot_phase.astype(int), width="stretch",
-                         height=min(400, 38 * (len(pivot_phase) + 1)))
-            st.download_button(
-                "⬇️ Télécharger ce tableau croisé (CSV)", pivot_phase.astype(int).to_csv().encode("utf-8"),
-                "compteurs_phase_x_periode.csv", "text/csv", key="cpt_dl_phase_periode",
-            )
+            tableau_liste(pivot_phase.astype(int).rename_axis("Phase").reset_index(), "cpt_phase_per", "Compteurs par phase et par période",
+                          "AER_compteurs_phase_periode", tri=[], hauteur=min(400, 38 * (len(pivot_phase) + 1)), totaux=list(pivot_phase.columns),
+                          unite="phase(s)")
 
 # -----------------------------------------------------------------------
 # Par région — PAS une carte : sites_officiels_aer.csv ne contient aucune
@@ -973,9 +967,7 @@ if nav_actif == "region":
         st.write("")
         section_title("TABLEAU DÉTAILLÉ")
         tableau_region = par_region.copy()
-        st.dataframe(tableau_region, width="stretch", hide_index=True)
-        st.download_button("⬇️ Télécharger ce tableau (CSV)", tableau_region.to_csv(index=False).encode("utf-8"),
-                            "compteurs_par_region.csv", "text/csv", key="cpt_dl_region")
+        tableau_liste(tableau_region, "cpt_reg", "Compteurs par région", "AER_compteurs_par_region", hauteur=None, unite="région(s)")
 
 # -----------------------------------------------------------------------
 # Saturation des sites — capacité théorique (puissance installée ÷ 400 W
@@ -1051,7 +1043,8 @@ if nav_actif == "saturation":
             tableau_critiques["taux_saturation"] = (tableau_critiques["taux_saturation"] * 100).round(0)
             tableau_critiques.columns = ["Site", "Région", "Antenne", "Puissance (kWc)", "Capacité théorique",
                                           "Compteurs installés", "Saturation (%)"]
-            st.dataframe(tableau_critiques, width="stretch", hide_index=True)
+            tableau_liste(tableau_critiques, "cpt_crit", "Sites au-delà de leur capacité théorique", "AER_sites_en_depassement", hauteur=None,
+                          filtres=["Région", "Antenne"], recherche=True, unite="site(s)")
 
         st.write("")
         with st.expander("📋 Voir tous les sites référencés (puissance, capacité, saturation)"):
@@ -1061,11 +1054,8 @@ if nav_actif == "saturation":
             tableau_complet["taux_saturation"] = (tableau_complet["taux_saturation"] * 100).round(1)
             tableau_complet.columns = ["Site", "Région", "Antenne", "Puissance (kWc)", "Capacité théorique",
                                         "Compteurs installés", "Saturation (%)", "Statut"]
-            st.dataframe(tableau_complet, width="stretch", hide_index=True, height=420)
-            st.download_button(
-                "⬇️ Télécharger ce tableau (CSV)", tableau_complet.to_csv(index=False).encode("utf-8"),
-                "compteurs_saturation_sites.csv", "text/csv", key="cpt_dl_saturation",
-            )
+            tableau_liste(tableau_complet, "cpt_satur", "Capacité et saturation des sites", "AER_saturation_sites", unite="site(s)",
+                          filtres=["Région", "Antenne", "Statut"], recherche=True, totaux=["Puissance (kWc)", "Compteurs installés"])
 
 # -----------------------------------------------------------------------
 # Qualité des données — repère les anomalies, ne corrige jamais rien
@@ -1098,13 +1088,9 @@ if nav_actif == "qualite":
         status_badge("Aucun désaccord entre les deux méthodes de classement par phase", "ok")
     else:
         status_badge(f"{nb_phase_desaccord} compteur(s) classé(s) différemment selon la méthode", "warning")
-        st.dataframe(
-            desaccord_apercu, width="stretch", hide_index=True,
-            height=min(360, 38 * (len(desaccord_apercu) + 1)),
-            column_config={"periode": st.column_config.DateColumn("Période", format="MM/YYYY")},
-        )
-        st.download_button("⬇️ Télécharger ces lignes (CSV)", desaccord_apercu.to_csv(index=False).encode("utf-8"),
-                            "compteurs_desaccord_phase.csv", "text/csv", key="cpt_dl_desaccord_phase")
+        tableau_liste(desaccord_apercu, "cpt_desac", "Désaccords de classement par phase", "AER_compteurs_desaccord_phase", recherche=True,
+                      hauteur=min(360, 38 * (len(desaccord_apercu) + 1)), limite=2000, unite="compteur(s)",
+                      config={"periode": st.column_config.DateColumn("Période", format="MM/YYYY")})
 
     st.write("")
     section_title("COMPTEURS EN DOUBLON (MÊME NUMÉRO DANS PLUSIEURS LIGNES)")
@@ -1115,9 +1101,8 @@ if nav_actif == "qualite":
             "Vérifie s'il s'agit d'un lot déposé en double ou d'un chevauchement entre deux exports",
             "critical",
         )
-        st.dataframe(doublons_apercu, width="stretch", hide_index=True, height=min(360, 38 * (len(doublons_apercu) + 1)))
-        st.download_button("⬇️ Télécharger ces lignes (CSV)", doublons_apercu.to_csv(index=False).encode("utf-8"),
-                            "compteurs_doublons.csv", "text/csv", key="cpt_dl_doublons")
+        tableau_liste(doublons_apercu, "cpt_doubl", "Compteurs en doublon", "AER_compteurs_doublons", recherche=True, limite=2000,
+                      hauteur=min(360, 38 * (len(doublons_apercu) + 1)))
 
     st.write("")
     section_title("POSTES SANS NOUVELLE INSTALLATION DEPUIS PLUS DE 90 JOURS")
@@ -1126,10 +1111,8 @@ if nav_actif == "qualite":
     else:
         st.caption("Seuil de 90 jours assumé par défaut (aucune valeur officielle communiquée) — peut indiquer un "
                    "poste à l'arrêt (équipement, connectivité) pendant que d'autres restent actifs.")
-        st.dataframe(
-            dormants_apercu, width="stretch", hide_index=True,
-            column_config={"Dernière_période": st.column_config.DateColumn("Dernière période", format="MM/YYYY")},
-        )
+        tableau_liste(dormants_apercu, "cpt_dorm", "Postes sans installation depuis 90 jours", "AER_postes_inactifs", recherche=True, hauteur=None,
+                      unite="poste(s)", config={"Dernière_période": st.column_config.DateColumn("Dernière période", format="MM/YYYY")})
 
     st.write("")
     section_title("VALEURS NON RENSEIGNÉES")
@@ -1144,9 +1127,8 @@ st.write("")
 with st.expander("📄 Export complet des compteurs (toutes colonnes nettoyées)"):
     colonnes_export = [c for c in ["sn", "numero_compteur", "localite", "poste", "phase", "categorie", "type_compteur",
                                     "solaire", "periode", "nom_fichier"] if c in df.columns]
-    st.dataframe(df[colonnes_export], width="stretch", hide_index=True, height=400)
-    st.download_button("⬇️ Télécharger toutes les lignes (CSV)", df[colonnes_export].to_csv(index=False).encode("utf-8"),
-                        f"compteurs_export_{date.today().isoformat()}.csv", "text/csv", key="cpt_dl_export")
+    tableau_liste(df[colonnes_export], "cpt_tout", "Export complet des compteurs", "AER_compteurs_export", hauteur=400, limite=2000, unite="compteur(s)",
+                  tri=[c for c in ("localite", "poste", "phase", "categorie", "type_compteur") if c in colonnes_export])
 
 st.write("")
 with st.expander("📄 Rapport de synthèse (PDF)"):

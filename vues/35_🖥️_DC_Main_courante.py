@@ -1,4 +1,3 @@
-import io
 from datetime import datetime, timedelta
 
 import pandas as pd
@@ -7,6 +6,7 @@ import streamlit as st
 from dc import depot, exploitation as ex, modele, notifications
 from dc.ui import (COULEURS, ICONES, ROLES_GESTION, ROLES_INSPECTION, bandeau, colorer_severite, exiger_lecture, initialiser,
                    peut, style)
+from utils.tableau import classeur, decrire, tableau
 from utils.ui import PAGE_ICON, inject_base_style, kpi_row, render_sidebar_footer, section_title
 
 st.set_page_config(page_title="Data Center — main courante — AER", page_icon=PAGE_ICON, layout="wide")
@@ -139,13 +139,12 @@ with t_mc:
             ["id", "horodatage", "categorie", "severite", "description", "systeme", "Équipement", "Auteur", "Rectifiée"]].rename(
             columns={"id": "N°", "horodatage": "Date", "categorie": "Catégorie", "severite": "Sévérité",
                      "description": "Description", "systeme": "Système"})
-        st.caption(f"{len(vue)} entrée(s), de la plus récente à la plus ancienne.")
-        st.dataframe(vue.style.map(colorer_severite, subset=["Sévérité"]), hide_index=True, width="stretch", height=460,
-                     column_config={"Date": st.column_config.DatetimeColumn(format="DD/MM/YYYY HH:mm"),
-                                    "Description": st.column_config.TextColumn(width="large")})
-        buf = io.BytesIO()
-        vue.to_excel(buf, index=False)
-        st.download_button("⬇️ Exporter (Excel)", buf.getvalue(), "main_courante_data_center.xlsx", key="dcmc_dl")
+        tableau(vue, "dcmc_liste", "Main courante du Data Center", "AER_DC_main_courante", hauteur=460, unite="entrée(s)",
+                classement="de la plus récente à la plus ancienne", tri=["Catégorie", "Sévérité", "Système", "Équipement", "Auteur"],
+                deja=decrire({"Depuis le": f"{d0:%d/%m/%Y}", "Catégorie": fc, "Sévérité": fs, "Recherche": fq,
+                              "Entrées automatiques": "" if auto else "masquées"}),
+                style=lambda d: d.style.map(colorer_severite, subset=["Sévérité"]),
+                config={"Date": st.column_config.DatetimeColumn(format="DD/MM/YYYY HH:mm"), "Description": st.column_config.TextColumn(width="large")})
 
 # ============================================================================= PASSATION
 with t_pa:
@@ -272,9 +271,9 @@ with t_an:
                 except ValueError as e:
                     st.error("Annuaire non enregistré :\n\n- " + "\n- ".join(str(e).split("\n")))
             if len(ct):
-                buf = io.BytesIO()
-                ct[ex.COLONNES_CONTACT].to_excel(buf, index=False)
-                c2.download_button("⬇️ Exporter l'annuaire (Excel)", buf.getvalue(), "annuaire_data_center.xlsx", key="dcan_dl")
+                c2.download_button("📗 Exporter l'annuaire (Excel mis en forme)",
+                                   lambda ct=ct, config=config: classeur({"Annuaire": ct[ex.COLONNES_CONTACT]}, "Annuaire du Data Center", config=config),
+                                   "annuaire_data_center.xlsx", key="dcan_dl")
 
             section_title("VÉRIFIER LA RÉCEPTION")
             etats = " · ".join(f"{'🟢' if a else '⚪'} {c} {'configuré' if a else 'non configuré'}" for c, a in canaux.items())
