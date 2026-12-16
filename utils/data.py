@@ -252,6 +252,22 @@ def _parse_equipes(ws) -> tuple[pd.DataFrame, pd.DataFrame]:
     return equipes_df, unassigned
 
 
+def sans_double_comptage(syn: pd.DataFrame) -> pd.DataFrame:
+    """Une seule ligne par arrondissement quand son nom ne diffère que par les majuscules (« Sa'a » / « SA'A »).
+
+    COUNTIFS et SUMIFS ignorent la casse : chacune de ces lignes contient déjà le total des deux écritures. On garde donc l'une
+    d'elles sans additionner. Rien n'est regroupé si les chiffres diffèrent, ni pour un accent ou un tiret différent."""
+    if syn.empty or "Niveau" not in syn.columns:
+        return syn
+    noms = ["Région", "Département", "Arrondissement"]
+    det = syn[syn["Département"].notna()]
+    cle = det[noms].map(str).apply(lambda c: c.str.strip().str.lower()).assign(nb=det["Nb sites"], kwc=det["Puissance totale (kWc)"])
+    # écriture conservée : majuscule au début seulement (« Sa'a », « Soa »)
+    rang = det["Arrondissement"].map(str).map(lambda v: v != v[:1].upper() + v[1:].lower())
+    a_garder = cle.assign(rang=rang).sort_values("rang", kind="stable").drop_duplicates(list(cle.columns)).index
+    return syn[syn["Département"].isna() | syn.index.isin(a_garder)].reset_index(drop=True)
+
+
 @st.cache_data(show_spinner=False)
 def load_workbook_data(file_bytes: bytes) -> AERData:
     wb = _load_workbook(file_bytes)
@@ -305,7 +321,7 @@ def load_workbook_data(file_bytes: bytes) -> AERData:
         if not syn.empty:
             syn["Région"] = syn["Région"].ffill()
             syn["Niveau"] = syn["Département"].apply(lambda v: "Détail (arrondissement)" if pd.notna(v) else "Sous-total région")
-        data.synthese_region = syn
+        data.synthese_region = sans_double_comptage(syn)
 
         # petit tableau annexe (colonnes I-K) : fréquence de visite mensuelle
         # proposée par antenne, référentiel RH (noms de région, pas les

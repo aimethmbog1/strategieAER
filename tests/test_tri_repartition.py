@@ -58,3 +58,18 @@ def test_synthese_par_departement_sans_sous_totaux(at):
         t = _table(at, "Niveau")
         assert SOUS_TOTAL not in set(t["Niveau"]) and len(t) == detail
         assert _cles(t[col]) == sorted(_cles(t[col]))
+
+
+def test_aucun_arrondissement_compte_deux_fois():
+    from utils.data import load_workbook_data, sans_double_comptage
+    d = load_workbook_data((RACINE / "data.xlsx").read_bytes())
+    s = d.synthese_region
+    det, tot = s[s["Niveau"] != SOUS_TOTAL], s[s["Niveau"] == SOUS_TOTAL].set_index("Région")
+    assert det["Nb sites"].sum() == 499 and round(det["Puissance totale (kWc)"].sum(), 1) == 32821.6
+    for c in ("Nb sites", "Puissance totale (kWc)"):
+        assert (det.groupby("Région")[c].sum() - tot[c]).abs().max() < 0.01
+    lignes = det[det["Arrondissement"].str.lower().isin(["sa'a", "soa"])].set_index("Arrondissement")["Nb sites"].to_dict()
+    assert lignes == {"Sa'a": 4, "Soa": 3}  # deux arrondissements distincts, une ligne chacun
+    # chiffres différents : ce ne sont pas des doublons, rien n'est retiré
+    x = det.tail(2).assign(Région="R", Département="D", Arrondissement=["Aa", "AA"], **{"Nb sites": [1, 2]})
+    assert len(sans_double_comptage(x)) == 2
