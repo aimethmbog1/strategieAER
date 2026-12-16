@@ -5,6 +5,7 @@ import streamlit as st
 
 from utils.data import NAVY, BLUE, GOLD, CATEGORICAL
 from utils.loader import get_data
+from utils.tranches import filtrer_tranches, tranche_des_sites
 from utils.tri import classer
 from utils.ui import PAGE_ICON, inject_base_style, section_title, plotly_base_layout, kpi_row, render_sidebar_footer
 
@@ -148,13 +149,20 @@ st.write("")
 section_title("LISTE DES SITES — FILTRES & TABLEAU")
 sites = data.sites
 if sites is not None and not sites.empty:
-    fc1, fc2, fc3, fc4 = st.columns(4)
+    sites = sites.copy()
+    sites.insert(list(sites.columns).index("Phase") + 1, "Tranche", tranche_des_sites(sites))
+    n_tranche = sites.loc[sites["Tranche"] != "", "Tranche"].value_counts()
+    fc1, fc2, fc3, fc5, fc4 = st.columns(5)
     antennes = sorted(sites["Antenne proposée"].dropna().unique())
     regions = sorted(sites["Région"].dropna().unique())
     phases = sorted(sites["Phase"].dropna().unique())
     f_antenne = fc1.multiselect("Antenne", antennes, default=[])
     f_region = fc2.multiselect("Région", regions, default=[])
     f_phase = fc3.multiselect("Phase", phases, default=[])
+    f_tranche = fc5.multiselect("Tranche (Phase 3)", sorted(n_tranche.index), default=[], key="parc_tranche",
+                                format_func=lambda t: f"{t} ({n_tranche[t]})",
+                                help="Affiche les centrales de Phase 3 de la tranche choisie. Les Phases 1 et 2 n'ont pas de tranche : "
+                                     "elles ne restent affichées que si vous les choisissez aussi dans « Phase ».")
     f_search = fc4.text_input("Rechercher un site")
 
     view = sites.copy()
@@ -164,6 +172,7 @@ if sites is not None and not sites.empty:
         view = view[view["Région"].isin(f_region)]
     if f_phase:
         view = view[view["Phase"].isin(f_phase)]
+    view = filtrer_tranches(view, f_tranche, f_phase)
     if f_search:
         view = view[view["Nom du site"].astype(str).str.contains(f_search, case=False, na=False)]
 
