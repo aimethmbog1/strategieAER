@@ -18,8 +18,20 @@ def data():
 
 
 @pytest.fixture
-def e(data):
-    return O.etat_depart(data.equipes_rows, data.unassigned, data.sites)
+def vierge(data):
+    return O.etat_depart(data.equipes_rows, data.unassigned)
+
+
+ZONES = {"NORD": ["nord"], "EXTRÊME-NORD": ["extremenord"], "ADAMAOUA": ["adamaoua"], "NORD-OUEST": ["nordouest", "ouest"], "SUD-OUEST": ["sudouest", "littoral"],
+         "EST": ["est"], "DIRECTION GÉNÉRALE": ["centre"], "SUD": ["sud"]}
+
+
+@pytest.fixture
+def e(vierge, data):
+    """Répartition d'essai, confirmée, avec ses équipes placées."""
+    n, err = O.definir_repartition(vierge, {_ant(vierge, a): z for a, z in ZONES.items()}, True)
+    assert not err
+    return O.placer_equipes(n, O.proposer_equipes(n, data.sites))
 
 
 def _id(e, morceau):
@@ -28,6 +40,33 @@ def _id(e, morceau):
 
 def _ant(e, nom):
     return next(i for i, a in e["antennes"].items() if a["nom"] == nom)
+
+
+def test_rien_n_est_place_d_office(vierge, data):
+    assert len(vierge["antennes"]) == 8 and len(vierge["equipes"]) == 14 and not vierge["zones"] and not vierge["affectations"]
+    assert all(not q["antenne"] for q in vierge["equipes"].values()) and (O.rattacher(data.sites, vierge["zones"]) == "").all()
+    O.synthese_antennes(vierge, data.sites), O.points_attention(vierge, data.sites), O.proposer_affectations(vierge)
+
+
+def test_zones_d_office_de_la_premiere_version_retirees(e):
+    ancien = {**e, "meta": {"zones_validees": False}, "zones": {**e["zones"], "littoral|moungo": _ant(e, "NORD-OUEST")}}
+    pid = _id(e, "DJAWOE")
+    ancien, _ = O.affecter(ancien, [{"equipe": "E-01", "poste": "Ingénieur", "pid": pid}])
+    n = O.retirer_zones_d_office(ancien)
+    assert n["zones"] == {"littoral|moungo": _ant(e, "NORD-OUEST")} and all(not q["antenne"] for q in n["equipes"].values())
+    assert pid in n["affectations"]  # ce que l'utilisateur a saisi est gardé
+    valide = {**ancien, "meta": {"zones_validees": True}}
+    assert O.retirer_zones_d_office(valide)["zones"] == ancien["zones"] and O.retirer_zones_d_office(e) == e
+
+
+def test_modifier_plusieurs_profils_tout_ou_rien(e):
+    a, b = _id(e, "DJAWOE"), _id(e, "MBELE")
+    d, _ = O.affecter(e, [{"equipe": "E-01", "poste": "Ingénieur", "pid": a}])
+    fiche = lambda i, **x: {c: d["personnel"][i][c] for c in ("nom", "prenom", "profil", "statut")} | x  # noqa: E731
+    n, err, lib = O.modifier_agents(d, {a: fiche(a, profil=O.CHEF), b: fiche(b, profil="Technicien")})
+    assert not err and lib == ["DJAWOE Samuel"] and n["personnel"][b]["profil"] == "Technicien" and a not in n["affectations"]
+    n, err, _ = O.modifier_agents(d, {b: fiche(b, profil="Technicien"), a: fiche(a, nom="")})
+    assert err and n is d
 
 
 def test_depart_huit_antennes_quatorze_equipes_499_sites(e, data):
@@ -76,12 +115,13 @@ def test_proposition_sans_doublon_et_sans_toucher_aux_postes_pourvus(e):
 def test_zones_exclusives_le_niveau_fin_l_emporte(e, data):
     s = data.sites
     so, no = _ant(e, "SUD-OUEST"), _ant(e, "NORD-OUEST")
+    z = {_ant(e, a): list(c) for a, c in ZONES.items()}
     avant = O.rattacher(s, e["zones"]).value_counts()
-    n, pris = O.definir_zones(e, no, ["nordouest", "ouest", "littoral|moungo"])
+    n, err = O.definir_repartition(e, {**z, no: ["nordouest", "ouest", "littoral|moungo"]})
     apres = O.rattacher(s, n["zones"]).value_counts()
-    assert not pris and apres[no] == avant[no] + 8 and apres[so] == avant[so] - 8 and apres.sum() == 499
-    n, pris = O.definir_zones(n, no, ["nordouest", "littoral"])
-    assert len(pris) == 1 and n["zones"]["littoral"] == no and (O.rattacher(s, n["zones"]) == "").sum() == 39  # l'Ouest n'a plus d'antenne
+    assert not err and apres[no] == avant[no] + 8 and apres[so] == avant[so] - 8 and apres.sum() == 499
+    assert e["meta"]["zones_validees"] and not n["meta"]["zones_validees"]  # un brouillon n'est pas une confirmation
+    assert O.definir_repartition(e, {**z, no: ["nordouest", "littoral"]})[1]  # littoral dans deux antennes : refusé
     # deux écritures d'un même département ne font qu'un territoire ; Sa'a et Soa restent distincts
     t = O.territoires(s)
     assert (t["niveau"] == "Département").sum() == 55 and t.set_index("cle").at["nord|benoue", "sites"] == 12
@@ -142,26 +182,44 @@ def test_parcours_de_la_page(page, monkeypatch):
     e = _etat(at)
     pid = next(i for i, p in e["personnel"].items() if p["nom"] == "NOUVEAU")
     assert v() == 1 and "NOUVEAU Agent" in at.success[0].value
-    # 2. affectation à la première équipe de l'antenne NORD
-    nord = next(i for i, a in e["antennes"].items() if a["nom"] == "NORD")
-    q = next(i for i, x in e["equipes"].items() if x["antenne"] == nord)
+    # 2. aucune zone d'office ; l'utilisateur compose puis confirme
+    assert not e["zones"] and not e["meta"]["zones_validees"]
+    ids = {a["nom"]: i for i, a in e["antennes"].items()}
+    bouton = lambda mot: next(b for b in at.button if mot in b.label)  # noqa: E731
+    assert bouton("Confirmer la répartition").disabled
+    for nom, zones in ZONES.items():
+        if nom != "SUD":
+            at.multiselect(key=f"org_z_{ids[nom]}_Région_{v()}").set_value(zones)
+    at.run()
+    assert "nord" not in " ".join(at.multiselect(key=f"org_z_{ids['SUD']}_Région_{v()}").options).lower().split(" · ")[0]
+    assert bouton("Confirmer la répartition").disabled  # le Sud n'a pas d'antenne
+    _clic(at, "Enregistrer le brouillon")
+    assert len(_etat(at)["zones"]) == 9 and not _etat(at)["meta"]["zones_validees"]
+    at.multiselect(key=f"org_z_{ids['SUD']}_Région_{v()}").set_value(["sud"]).run()
+    _clic(at, "Confirmer la répartition souhaitée")
+    e = _etat(at)
+    assert e["meta"]["zones_validees"] and len(e["zones"]) == 10
+    # 3. équipes, puis affectation à la première équipe de l'antenne NORD
+    _clic(at, "Calculer selon le nombre de sites")
+    e = _etat(at)
+    q = next(i for i, x in e["equipes"].items() if x["antenne"] == ids["NORD"])
     at.selectbox(key=f"org_f_{q}_Ingénieur_False_{v()}").set_value(pid)
     _clic(at, "Enregistrer les affectations")
     assert _etat(at)["affectations"][pid] == {"equipe": q, "poste": "Ingénieur"}
-    # 3. proposition automatique, découpage validé
     _clic(at, "Appliquer toute la proposition")
     e = _etat(at)
     assert e["affectations"][pid]["equipe"] == q and len(e["affectations"]) == 50
-    _clic(at, "J'ai vérifié")
-    # 4. nouvelle antenne prenant le Littoral
-    at.selectbox(key=f"org_a_{v()}").set_value("+").run()
-    cle = f"+_{v()}"
-    at.text_input(key=f"org_a_nom_{cle}").set_value("Littoral")
-    at.multiselect(key=f"org_a_Région_{cle}").set_value(["littoral"]).run()
+    # 4. profil modifié dans la liste, puis nouvelle antenne
+    cle = f"org_l_ed_{v()}__"
+    ligne = int(O.table_personnel(e).index[O.table_personnel(e)["N°"] == pid][0])
+    at.session_state[cle] = {"edited_rows": {ligne: {"Profil": O.CHEF}}, "added_rows": [], "deleted_rows": []}
+    _clic(at, "Enregistrer les modifications")
+    e = _etat(at)
+    assert e["personnel"][pid]["profil"] == O.CHEF and pid not in e["affectations"] and "Poste libéré" in at.success[0].value
+    at.text_input(key=f"org_a_nom_+_{v()}").set_value("Littoral")
     _clic(at, "Créer l'antenne")
     e = _etat(at)
-    lit = next(i for i, a in e["antennes"].items() if a["nom"] == "LITTORAL")
-    assert e["zones"]["littoral"] == lit and e["meta"]["zones_validees"]
+    assert "LITTORAL" in {a["nom"] for a in e["antennes"].values()} and len(e["zones"]) == 10
     # 5. tout est relu par une autre session
     at2 = page()
     assert not at2.exception and _etat(at2) == e

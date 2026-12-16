@@ -33,9 +33,10 @@ TYPES_ANTENNE = ["Antenne", "Annexe", "Direction générale"]
 NIVEAUX = ["Région", "Département", "Arrondissement"]
 NON_RATTACHE = "Non rattaché"
 MANQUANT = "— MANQUANT —"
-ANTENNES_DEPART = [("NORD", ["Nord"]), ("EXTRÊME-NORD", ["Extrême-Nord"]), ("ADAMAOUA", ["Adamaoua"]), ("NORD-OUEST", ["Nord-Ouest", "Ouest"]),
-                   ("SUD-OUEST", ["Sud-Ouest", "Littoral"]), ("EST", ["Est"]), ("DIRECTION GÉNÉRALE", ["Centre"]), ("SUD", ["Sud"])]
-HYPOTHESES = {"Ouest": "NORD-OUEST", "Littoral": "SUD-OUEST", "Centre": "DIRECTION GÉNÉRALE"}  # régions que la demande ne rattachait pas
+ANTENNES_DEPART = ["NORD", "EXTRÊME-NORD", "ADAMAOUA", "NORD-OUEST", "SUD-OUEST", "EST", "DIRECTION GÉNÉRALE", "SUD"]  # sans zone : l'utilisateur les compose
+# zones que la première version plaçait d'office (voir `retirer_zones_d_office`)
+_ANCIEN_DEPART = {"nord": "NORD", "extremenord": "EXTRÊME-NORD", "adamaoua": "ADAMAOUA", "nordouest": "NORD-OUEST", "ouest": "NORD-OUEST",
+                  "sudouest": "SUD-OUEST", "littoral": "SUD-OUEST", "est": "EST", "centre": "DIRECTION GÉNÉRALE", "sud": "SUD"}
 # antenne de l'ancienne organisation (16 équipes) → nouvelle antenne, pour proposer des affectations sans déplacer les agents
 ORIGINES = {"extremenord": "EXTRÊME-NORD", "nord": "NORD", "nordouest": "NORD-OUEST", "adamaoua": "ADAMAOUA", "est": "EST", "sudcentre": "SUD",
             "sudouest": "SUD-OUEST", "sudouestnkonsamba": "SUD-OUEST", "yaounde": "DIRECTION GÉNÉRALE"}
@@ -78,9 +79,9 @@ def _profil_depart(role: str, poste: str) -> str:
     return A_PRECISER
 
 
-def etat_depart(equipes: pd.DataFrame | None, pool: pd.DataFrame | None, sites: pd.DataFrame | None = None) -> dict:
-    """Personnel repris du classeur, huit antennes et quatorze équipes ; aucune affectation n'est décidée à la place de l'utilisateur."""
-    e = {"personnel": {}, "antennes": {}, "zones": {}, "equipes": {}, "affectations": {}, "besoins": {}, "meta": {"zones_validees": False}}
+def etat_depart(equipes: pd.DataFrame | None, pool: pd.DataFrame | None) -> dict:
+    """Personnel repris du classeur, huit antennes sans zone et quatorze équipes sans antenne : toute la répartition revient à l'utilisateur."""
+    e = {"personnel": {}, "antennes": {}, "zones": {}, "equipes": {}, "affectations": {}, "besoins": {}, "meta": {"zones_validees": False, "version": 2}}
     lignes = []
     for d in (equipes, pool):
         if d is not None and len(d):
@@ -95,14 +96,26 @@ def etat_depart(equipes: pd.DataFrame | None, pool: pd.DataFrame | None, sites: 
         e["personnel"][i] = {"nom": n, "prenom": pr, "profil": _profil_depart(str(x.get("Rôle") or x.get("Profil") or ""), poste),
                              "fonction": "" if poste in ("—", "Non renseigné") else poste, "matricule": "", "statut": "Actif",
                              "origine": str(x.get("Antenne") or "").strip() if pd.notna(x.get("Antenne")) else "", "observations": ""}
-    for nom, regions in ANTENNES_DEPART:
+    for nom in ANTENNES_DEPART:
         i = nouvel_id(e["antennes"], "A", 2)
         e["antennes"][i] = {"nom": nom, "type": "Direction générale" if nom.startswith("DIRECTION") else "Antenne", "siege": ""}
-        for r in regions:
-            e["zones"][k(r)] = i
     for n in range(1, NB_EQUIPES + 1):
         e["equipes"][f"E-{n:02d}"] = {"nom": f"Équipe {n}", "antenne": ""}
-    return placer_equipes(e, proposer_equipes(e, sites)) if sites is not None and len(sites) else e
+    return e
+
+
+def retirer_zones_d_office(e: dict) -> dict:
+    """Une organisation enregistrée avec la première version contenait des régions placées d'office : si l'utilisateur ne les a pas validées,
+    elles sont retirées, ainsi que la répartition des équipes qui en découlait. Ce qu'il a saisi lui-même (agents, affectations, autres zones) reste."""
+    if e["meta"].get("version") == 2:
+        return e
+    e = copy.deepcopy(e)
+    e["meta"]["version"] = 2
+    if not e["meta"].get("zones_validees"):
+        e["zones"] = {c: a for c, a in e["zones"].items() if e["antennes"].get(a, {}).get("nom") != _ANCIEN_DEPART.get(c)}
+        for q in e["equipes"].values():
+            q["antenne"] = ""
+    return e
 
 
 def nouvel_id(objets: dict, prefixe: str, chiffres: int = 3) -> str:
@@ -149,12 +162,23 @@ def rattacher(sites: pd.DataFrame, zones: dict) -> pd.Series:
     return g["c3"].map(zones).fillna(g["c2"].map(zones)).fillna(g["c1"].map(zones)).fillna("")
 
 
-def definir_zones(e: dict, antenne: str, cles: list[str]) -> tuple[dict, list[str]]:
-    """Donne à `antenne` exactement ces territoires. Ceux d'une autre antenne lui sont transférés et signalés."""
-    e = copy.deepcopy(e)
-    pris = [f"{c} (avant : {e['antennes'][e['zones'][c]]['nom']})" for c in cles if e["zones"].get(c) not in (None, "", antenne)]
-    e["zones"] = {c: a for c, a in e["zones"].items() if a != antenne and c not in cles} | {c: antenne for c in cles}
-    return e, pris
+def definir_repartition(e: dict, zones: dict[str, list[str]], confirmer: bool = False, par: str = "", le: str = "") -> tuple[dict, list[str]]:
+    """Remplace toute la répartition : {antenne: [territoires]}. Un même territoire dans deux antennes est refusé.
+    Une répartition seulement enregistrée (brouillon) n'est plus confirmée."""
+    a_plat, erreurs = {}, []
+    for a, cles in zones.items():
+        if a not in e["antennes"]:
+            erreurs.append("Antenne introuvable : rechargez la page.")
+        for c in cles:
+            if c in a_plat and a_plat[c] != a:
+                erreurs.append(f"Le territoire « {c} » est dans deux antennes.")
+            a_plat[c] = a
+    if erreurs:
+        return e, erreurs
+    n = copy.deepcopy(e)
+    n["zones"] = a_plat
+    n["meta"] = {**n["meta"], "zones_validees": confirmer, "confirme_le": le if confirmer else "", "confirme_par": par if confirmer else ""}
+    return n, []
 
 
 # ============================================================================= équipes
@@ -313,6 +337,20 @@ def enregistrer_agent(e: dict, champs: dict, pid: str = "") -> tuple[dict, str, 
     return n, pid, []
 
 
+def modifier_agents(e: dict, lignes: dict[str, dict]) -> tuple[dict, list[str], list[str]]:
+    """Enregistre plusieurs fiches d'un coup {n°: champs} : tout ou rien. Renvoie (état, erreurs, agents dont le poste a été libéré)."""
+    n, err = e, []
+    for pid, champs in lignes.items():
+        if pid not in n["personnel"]:
+            err.append(f"{pid} n'existe plus : rechargez la page.")
+            continue
+        n, _, x = enregistrer_agent(n, champs, pid)
+        err += [f"{pid} — {m}" for m in x]
+    if err:
+        return e, err, []
+    return n, [], [nom_complet(n["personnel"][i]) for i in e["affectations"] if i not in n["affectations"]]
+
+
 def supprimer_agent(e: dict, pid: str) -> dict:
     n = copy.deepcopy(e)
     n["personnel"].pop(pid, None)
@@ -414,7 +452,8 @@ def points_attention(e: dict, sites: pd.DataFrame) -> list[str]:
         out.append(f"L'organisation compte **{len(e['equipes'])} équipe(s)** au lieu de {NB_EQUIPES}.")
     sans = [q["nom"] for q in e["equipes"].values() if not q["antenne"]]
     if sans:
-        out.append(f"Équipe(s) sans antenne : {', '.join(sans)}.")
+        out.append("**Aucune équipe** n'est encore placée dans une antenne." if len(sans) == len(e["equipes"]) else
+                   f"Équipe(s) sans antenne : {', '.join(sans)}.")
     charge = rattacher(sites, e["zones"]).value_counts()
     vides = [a["nom"] for i, a in e["antennes"].items() if charge.get(i, 0) and not any(q["antenne"] == i for q in e["equipes"].values())]
     if vides:
@@ -452,9 +491,9 @@ def depuis_table(t: pd.DataFrame) -> dict:
     return e
 
 
-def lire(equipes, pool, sites) -> dict:
+def lire(equipes, pool) -> dict:
     from .storage import session_ou_stockage
-    return depuis_table(session_ou_stockage(REGISTRE, lambda: vers_table(etat_depart(equipes, pool, sites))))
+    return retirer_zones_d_office(depuis_table(session_ou_stockage(REGISTRE, lambda: vers_table(etat_depart(equipes, pool)))))
 
 
 def sauver(e: dict, detail: str) -> bool:

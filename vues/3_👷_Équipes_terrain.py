@@ -3,7 +3,7 @@ import plotly.express as px
 import streamlit as st
 
 from utils import organisation as O
-from utils.auth import peut_modifier
+from utils.auth import peut_modifier, utilisateur
 from utils.data import NAVY, BLUE, GREEN, RED, GOLD, AMBER, CATEGORICAL
 from utils.loader import get_data
 from utils.personnel import get_effective_roster
@@ -29,7 +29,7 @@ if sites is None or sites.empty:
     st.stop()
 sites = sites.reset_index(drop=True)
 
-e = O.lire(data.equipes_rows, data.unassigned, sites)
+e = O.lire(data.equipes_rows, data.unassigned)
 edition = peut_modifier()
 V = st.session_state.setdefault("_org_v", 0)  # change à chaque enregistrement : les formulaires repartent de l'état enregistré
 PCT = st.column_config.NumberColumn(format="percent")
@@ -79,8 +79,8 @@ with t_bord:
     ])
     alertes = O.points_attention(e, sites)
     if not e["meta"].get("zones_validees"):
-        alertes.insert(0, "**Découpage à valider :** " + ", ".join(f"{r} → {a}" for r, a in O.HYPOTHESES.items())
-                       + ". Ces régions n'étaient pas précisées ; elles ont été placées par hypothèse (onglet « Antennes et zones »).")
+        alertes.insert(0, "**Répartition des zones à faire** : composez les antennes puis confirmez dans l'onglet « Antennes et zones »." if not e["zones"] else
+                       "**Répartition des zones non confirmée** (onglet « Antennes et zones »).")
     if alertes:
         st.warning("**À traiter**\n\n" + "\n".join(f"- {x}" for x in alertes))
     else:
@@ -173,119 +173,161 @@ with t_neuf:
 # ============================================================================= LISTE DU PERSONNEL
 with t_liste:
     section_title("ENSEMBLE DU PERSONNEL")
+    mode = st.segmented_control("Affichage", ["✏️ Modifier", "📋 Consulter et exporter"], default="✏️ Modifier", key="org_l_mode", label_visibility="collapsed")
     lst = personnel.assign(Situation=personnel["Affectation"].map(lambda a: "Non affecté" if a == "Non affecté" else "Coordination et support"
                                                                   if a == "Coordination et support" else "En poste"))
-    tableau(lst, "org_pers", "Personnel de l'AER", "AER_personnel", filtres=["Catégorie", "Profil", "Situation", "Statut"], recherche=True, hauteur=520,
-            tri=["Nom", "Prénom", "Profil", "Affectation"], classement="nom, puis prénom", unite="agent(s)",
-            config={"Affectation": st.column_config.TextColumn(width="medium")})
-    section_title("MODIFIER OU RETIRER UN AGENT")
-    ids = sorted(e["personnel"], key=lambda i: cle_alpha(nom_agent(i)))
-    qui = st.selectbox("Agent", ids, index=None, format_func=lambda i: f"{nom_agent(i)} — {e['personnel'][i]['profil']} ({i})", key=f"org_m_qui_{V}",
-                       placeholder="Choisir un agent…")
-    if qui:
-        p, cle = e["personnel"][qui], f"{qui}_{V}"
-        if O.poste_de(e, qui):
-            st.info(f"Poste actuel : **{O.poste_de(e, qui)}**. Un changement de profil ou un passage à « Inactif » libère ce poste.")
-        with st.form(f"org_mod_{cle}"):
-            c1, c2, c3 = st.columns(3)
-            m_nom = c1.text_input("Nom *", p["nom"], key=f"org_m_nom_{cle}")
-            m_pre = c2.text_input("Prénom", p["prenom"], key=f"org_m_pre_{cle}")
-            m_pro = c3.selectbox("Profil *", O.PROFILS, O.PROFILS.index(p["profil"]), key=f"org_m_pro_{cle}")
-            c1, c2, c3, c4 = st.columns(4)
-            m_fon = c1.text_input("Fonction exacte", p["fonction"], key=f"org_m_fon_{cle}")
-            m_mat = c2.text_input("Matricule", p["matricule"], key=f"org_m_mat_{cle}")
-            m_sta = c3.selectbox("Statut", ["Actif", "Inactif"], ["Actif", "Inactif"].index(p["statut"]), key=f"org_m_sta_{cle}",
-                                 help="Inactif : départ, détachement, retraite… L'agent reste dans la liste mais ne peut plus être affecté.")
-            m_obs = c4.text_input("Observations", p["observations"], key=f"org_m_obs_{cle}")
+    if mode == "📋 Consulter et exporter":
+        tableau(lst, "org_pers", "Personnel de l'AER", "AER_personnel", filtres=["Catégorie", "Profil", "Situation", "Statut"], recherche=True, hauteur=520,
+                tri=["Nom", "Prénom", "Profil", "Affectation"], classement="nom, puis prénom", unite="agent(s)",
+                config={"Affectation": st.column_config.TextColumn(width="medium")})
+    else:
+        c1, c2, c3 = st.columns(3)
+        m_pro = c1.multiselect("Profil", [p for p in O.PROFILS if (lst["Profil"] == p).any()], key=f"org_l_pro_{V}")
+        m_sit = c2.multiselect("Situation", sorted(lst["Situation"].unique()), key=f"org_l_sit_{V}")
+        m_q = cle_alpha(c3.text_input("Rechercher un agent", key=f"org_l_q_{V}"))
+        vue = lst[(lst["Profil"].isin(m_pro) if m_pro else True) & (lst["Situation"].isin(m_sit) if m_sit else True)
+                  & (lst["Nom"] + " " + lst["Prénom"] + " " + lst["Fonction"] + " " + lst["N°"]).map(cle_alpha).str.contains(m_q, regex=False)]
+        st.caption(f"{len(vue)} agent(s). Cliquez dans une case pour la modifier : le **profil** se choisit dans une liste. Enregistrez avant de changer de filtre.")
+        EDITABLES = {"Nom": "nom", "Prénom": "prenom", "Profil": "profil", "Fonction": "fonction", "Matricule": "matricule", "Statut": "statut", "Observations": "observations"}
+        with st.form(f"org_l_form_{V}", border=False):
+            avant = vue[["N°", "Nom", "Prénom", "Profil", "Affectation", "Fonction", "Matricule", "Statut", "Observations"]].reset_index(drop=True)
+            apres = st.data_editor(avant, hide_index=True, width="stretch", height=520, key=f"org_l_ed_{V}_{'|'.join(m_pro + m_sit)}_{m_q}",
+                                   disabled=["N°", "Affectation"] if edition else True, column_config={
+                                       "Profil": st.column_config.SelectboxColumn("Profil ✏️", options=O.PROFILS, required=True, width="medium"),
+                                       "Statut": st.column_config.SelectboxColumn(options=["Actif", "Inactif"], required=True,
+                                                                                  help="Inactif : départ, détachement… L'agent reste dans la liste mais ne peut plus être affecté."),
+                                       "Nom": st.column_config.TextColumn(required=True), "Affectation": st.column_config.TextColumn("Affectation actuelle", width="medium")})
             if st.form_submit_button("💾 Enregistrer les modifications", type="primary", disabled=not edition):
-                n, _, err = O.enregistrer_agent(e, {"nom": m_nom, "prenom": m_pre, "profil": m_pro, "fonction": m_fon, "matricule": m_mat, "statut": m_sta,
-                                                    "observations": m_obs}, qui)
-                erreurs(err) if err else valider(n, f"Fiche de {O.nom_complet(n['personnel'][qui])} mise à jour.")
-        with st.expander("🗑️ Supprimer définitivement cet agent (doublon ou erreur de saisie)"):
-            st.caption("Pour un départ, préférez le statut « Inactif », qui garde la trace de l'agent.")
-            sur = st.checkbox(f"Je confirme la suppression de {nom_agent(qui)}", key=f"org_m_sup_{cle}")
-            if st.button("Supprimer", disabled=not (sur and edition), key=f"org_m_supb_{cle}"):
+                a_, b_ = avant.fillna("").astype(str), apres.fillna("").astype(str)
+                change = {b_.at[i, "N°"]: {c: b_.at[i, col] for col, c in EDITABLES.items()} for i in b_.index if not a_.loc[i].equals(b_.loc[i])}
+                if not change:
+                    st.info("Aucune modification à enregistrer.")
+                else:
+                    n, err, liberes = O.modifier_agents(e, change)
+                    erreurs(err) if err else valider(n, f"{len(change)} agent(s) mis à jour." + (
+                        f" Poste libéré, car il ne correspond plus au profil ou au statut : {', '.join(liberes)}." if liberes else ""))
+        st.caption("Si le nouveau profil ne correspond plus au poste occupé, l'agent quitte ce poste et redevient disponible.")
+    with st.expander("🗑️ Supprimer définitivement un agent (doublon ou erreur de saisie)"):
+        st.caption("Pour un départ, préférez le statut « Inactif », qui garde la trace de l'agent.")
+        ids = sorted(e["personnel"], key=lambda i: cle_alpha(nom_agent(i)))
+        qui = st.selectbox("Agent", ids, index=None, format_func=lambda i: f"{nom_agent(i)} — {e['personnel'][i]['profil']} ({i})", key=f"org_m_qui_{V}",
+                           placeholder="Choisir un agent…")
+        if qui:
+            sur = st.checkbox(f"Je confirme la suppression de {nom_agent(qui)}", key=f"org_m_sup_{qui}_{V}")
+            if st.button("Supprimer", disabled=not (sur and edition), key=f"org_m_supb_{qui}_{V}"):
                 valider(O.supprimer_agent(e, qui), f"{nom_agent(qui)} supprimé.")
 
 # ============================================================================= ANTENNES ET ZONES
-with t_ant:
+@st.fragment
+def composer_zones():
+    """Brouillon à l'écran : rien n'est enregistré avant « Enregistrer le brouillon » ou « Confirmer »."""
     terr = O.territoires(sites)
-    LIB = terr.set_index("cle")["libelle"].to_dict()
-    NBS = terr.set_index("cle")["sites"].to_dict()
-    if not e["meta"].get("zones_validees"):
-        st.warning("**Trois rattachements sont des hypothèses à vérifier :** " + " ; ".join(f"**{r}** → {a}" for r, a in O.HYPOTHESES.items())
-                   + ". Votre liste de huit antennes ne disait pas où placer ces régions.")
-        if st.button("✅ J'ai vérifié, le découpage est correct", key="org_z_ok", disabled=not edition):
-            valider({**e, "meta": {**e["meta"], "zones_validees": True}}, "Découpage des antennes validé.")
-    c1, c2 = st.columns([1, 1])
-    choix = c1.selectbox("Antenne à consulter ou à modifier", ["+"] + list(NOMS), index=1 if NOMS else 0, key=f"org_a_{V}",
-                         format_func=lambda i: "➕ Créer une nouvelle antenne" if i == "+" else NOMS[i])
+    LIB, NBS = terr.set_index("cle")["libelle"].to_dict(), terr.set_index("cle")["sites"].to_dict()
+    par_niveau = {niv: terr.loc[terr["niveau"] == niv, "cle"].tolist() for niv in O.NIVEAUX}
+
+    def cle_w(i, niv):
+        return f"org_z_{i}_{niv}_{V}"
+
+    def choisis(i):
+        return [c for niv in O.NIVEAUX for c in st.session_state.get(cle_w(i, niv), [c for c, a in e["zones"].items() if a == i and O.niveau_de(c) == niv])]
+
+    brouillon = {i: choisis(i) for i in NOMS}
+    apercu = O.rattacher(sites, {c: i for i, cs in brouillon.items() for c in cs})
+    for i, nom in NOMS.items():
+        x = sites[apercu == i]
+        ailleurs = {c for j, cs in brouillon.items() if j != i for c in cs}
+        with st.container(border=True):
+            c0, *cols = st.columns([1.1, 1.3, 1.3, 1.3])
+            c0.markdown(f"**{nom}**  \n{len(x)} site(s)  \n" + f"{x['Puissance (kWc)'].sum():,.1f} kWc".replace(",", " ").replace(".", ","))
+            for col, niv in zip(cols, O.NIVEAUX):
+                col.multiselect(f"{niv}s", [c for c in par_niveau[niv] if c not in ailleurs], [c for c, a in e["zones"].items() if a == i and O.niveau_de(c) == niv and c in LIB],
+                                format_func=lambda c: f"{LIB[c]} · {NBS[c]}", key=cle_w(i, niv), placeholder="Choisir…", disabled=not edition,
+                                select_all=False, filter_mode="prefix", wrap=True)  # « Nord » + Entrée ne doit choisir que le Nord
+    st.caption("Le nombre à côté de chaque nom est son nombre de sites. Un territoire déjà choisi pour une antenne n'est plus proposé aux autres. Le niveau le plus fin "
+               "l'emporte : un département donné à une antenne est retiré de la région d'une autre.")
+
+    section_title("APERÇU DE LA RÉPARTITION")
+    p = pd.to_numeric(sites["Puissance (kWc)"], errors="coerce").fillna(0)
+    lignes = [{"Antenne": nom, "Sites": int((apercu == i).sum()), "Part des sites": float((apercu == i).mean()), "Puissance (kWc)": round(float(p[apercu == i].sum()), 1),
+               **{ph: int(((apercu == i) & (sites["Phase"] == ph)).sum()) for ph in ("Phase 1", "Phase 2", "Phase 3")}} for i, nom in {**NOMS, "": O.NON_RATTACHE}.items()]
+    st.dataframe(pd.DataFrame(lignes), width="stretch", hide_index=True, column_config={"Part des sites": st.column_config.ProgressColumn(format="percent", min_value=0, max_value=1)})
+    orph = sites[apercu == ""]
+    if len(orph):
+        reste = orph.groupby("Région").size()
+        st.warning(f"**{len(orph)} site(s) sans antenne** : " + ", ".join(f"{r} ({nb})" for r, nb in reste.items()) + ".")
+    else:
+        st.success(f"Les {len(sites)} sites ont une antenne.")
+    modifie = {c: i for i, cs in brouillon.items() for c in cs} != e["zones"]
+    malgre = st.checkbox(f"Confirmer même si {len(orph)} site(s) restent sans antenne", key=f"org_z_malgre_{V}", disabled=not edition) if len(orph) and e["antennes"] else True
+    c1, c2, _ = st.columns([1.5, 1.2, 1])
+    if c1.button("✅ Confirmer la répartition souhaitée", type="primary", width="stretch", key=f"org_z_ok_{V}",
+                 disabled=not (edition and malgre and any(brouillon.values())) or (e["meta"].get("zones_validees") and not modifie)):
+        n, err = O.definir_repartition(e, brouillon, True, (utilisateur() or {}).get("nom", ""), f"{pd.Timestamp.now(tz='Africa/Douala'):%d/%m/%Y à %H:%M}")
+        erreurs(err) if err else valider(n, f"Répartition confirmée : {len(sites) - len(orph)} site(s) sur {len(sites)} dans {sum(1 for c in brouillon.values() if c)} antenne(s)."
+                                         " Vous pouvez placer les équipes.")
+    if c2.button("💾 Enregistrer le brouillon", width="stretch", key=f"org_z_br_{V}", disabled=not (edition and modifie)):
+        n, err = O.definir_repartition(e, brouillon)
+        erreurs(err) if err else valider(n, "Brouillon enregistré. La répartition n'est pas encore confirmée.")
+
+
+with t_ant:
+    section_title("RÉPARTITION DES RÉGIONS, DÉPARTEMENTS ET ARRONDISSEMENTS")
+    if e["meta"].get("zones_validees"):
+        st.success(f"✅ Répartition confirmée le {e['meta'].get('confirme_le') or '—'}" + (f" par {e['meta']['confirme_par']}" if e["meta"].get("confirme_par") else "")
+                   + ". Pour la changer, modifiez les zones puis confirmez à nouveau.")
+    else:
+        st.info("Choisissez vous-même les territoires de chaque antenne, contrôlez l'aperçu, puis cliquez sur **« Confirmer la répartition souhaitée »**."
+                + (" Un brouillon est enregistré." if e["zones"] else ""))
+    if not NOMS:
+        st.warning("Créez d'abord une antenne ci-dessous.")
+    composer_zones()
+
+    section_title("CRÉER, RENOMMER OU SUPPRIMER UNE ANTENNE")
+    st.caption("Confirmez la répartition ou enregistrez le brouillon avant : les choix non enregistrés seraient perdus.")
+    c1, _ = st.columns(2)
+    choix = c1.selectbox("Antenne", ["+"] + list(NOMS), key=f"org_a_{V}", format_func=lambda i: "➕ Créer une nouvelle antenne" if i == "+" else NOMS[i])
     neuve = choix == "+"
     a, cle = ({"nom": "", "type": "Antenne", "siege": ""} if neuve else e["antennes"][choix]), f"{choix}_{V}"
-    section_title("NOUVELLE ANTENNE" if neuve else f"ANTENNE {a['nom']}")
-    c1, c2, c3 = st.columns(3)
-    a_nom = c1.text_input("Nom de l'antenne *", a["nom"], key=f"org_a_nom_{cle}")
-    a_typ = c2.selectbox("Type", O.TYPES_ANTENNE, O.TYPES_ANTENNE.index(a["type"]), key=f"org_a_typ_{cle}")
-    a_sie = c3.text_input("Ville du siège (facultatif)", a["siege"], key=f"org_a_sie_{cle}")
-    st.markdown("**Zone couverte** — choisissez des régions entières, ou seulement des départements ou des arrondissements. Le niveau le plus fin l'emporte : "
-                "un département donné à une antenne est retiré de la région d'une autre.")
-    zones_sel = []
-    for col, niv in zip(st.columns(3), O.NIVEAUX):
-        opts = terr.loc[terr["niveau"] == niv, "cle"].tolist()
-
-        def etiquette(c):
-            autre = e["zones"].get(c)
-            return f"{LIB[c]} · {NBS[c]} site(s)" + (f" — actuellement {NOMS[autre]}" if autre and autre != choix else "")
-
-        zones_sel += col.multiselect(f"{niv}s", opts, [c for c in opts if not neuve and e["zones"].get(c) == choix], format_func=etiquette,
-                                     key=f"org_a_{niv}_{cle}", placeholder="Choisir…")
-    essai = {c: x for c, x in e["zones"].items() if x != choix and c not in zones_sel} | {c: "*" for c in zones_sel}
-    apercu = sites[O.rattacher(sites, essai) == "*"]
-    pris = [c for c in zones_sel if e["zones"].get(c) not in (None, choix)]
-    avant = 0 if neuve else int((rattachement == choix).sum())
-    kpi_row([("Sites de la zone", str(len(apercu)), None if len(apercu) == avant else f"{len(apercu) - avant:+d} par rapport à l'enregistré"),
-             ("Puissance (kWc)", f"{apercu['Puissance (kWc)'].sum():,.1f}".replace(",", " ").replace(".", ","), None),
-             *[(ph, str(int((apercu["Phase"] == ph).sum())), None) for ph in ("Phase 1", "Phase 2", "Phase 3")]])
-    if pris:
-        st.info("À l'enregistrement, ces territoires changeront d'antenne : " + ", ".join(f"**{LIB[c]}** (avant : {NOMS[e['zones'][c]]})" for c in pris) + ".")
-    if st.button("➕ Créer l'antenne" if neuve else "💾 Enregistrer l'antenne et sa zone", type="primary", disabled=not edition, key=f"org_a_ok_{cle}"):
-        n, aid, err = O.enregistrer_antenne(e, a_nom, a_typ, a_sie, "" if neuve else choix)
-        if err:
-            erreurs(err)
-        else:
-            n, _ = O.definir_zones(n, aid, zones_sel)
-            valider(n, f"Antenne {n['antennes'][aid]['nom']} enregistrée : {len(apercu)} site(s)." + (" Pensez à lui donner des équipes." if neuve else ""))
-    if len(apercu):
-        tableau(apercu.drop(columns=["Antenne proposée", "Distance au centre antenne (km)"], errors="ignore"), "org_zone", f"Sites de l'antenne {a_nom or 'en préparation'}",
-                f"AER_sites_{O.k(a_nom) or 'antenne'}", filtres=["Phase", "Région", "Département"], recherche=True, hauteur=380, unite="site(s)",
-                tri=["Nom du site", "Région", "Département", "Arrondissement"], totaux=["Puissance (kWc)"])
-    orph = sites[rattachement == ""]
-    if len(orph):
-        with st.expander(f"⚠️ {len(orph)} site(s) non rattaché(s)", expanded=True):
-            tableau(orph, "org_orph", "Sites non rattachés", "AER_sites_non_rattaches", recherche=True, hauteur=300, unite="site(s)", tri=["Nom du site", "Région", "Département"])
+    with st.form(f"org_a_form_{cle}"):
+        c1, c2, c3 = st.columns(3)
+        a_nom = c1.text_input("Nom de l'antenne *", a["nom"], key=f"org_a_nom_{cle}")
+        a_typ = c2.selectbox("Type", O.TYPES_ANTENNE, O.TYPES_ANTENNE.index(a["type"]), key=f"org_a_typ_{cle}")
+        a_sie = c3.text_input("Ville du siège (facultatif)", a["siege"], key=f"org_a_sie_{cle}")
+        if st.form_submit_button("➕ Créer l'antenne" if neuve else "💾 Enregistrer l'antenne", type="primary", disabled=not edition):
+            n, aid, err = O.enregistrer_antenne(e, a_nom, a_typ, a_sie, "" if neuve else choix)
+            erreurs(err) if err else valider(n, f"Antenne {n['antennes'][aid]['nom']} enregistrée." + (" Choisissez maintenant sa zone." if neuve else ""))
     if not neuve:
         with st.expander(f"🗑️ Supprimer l'antenne {a['nom']}"):
             nbq = sum(q["antenne"] == choix for q in e["equipes"].values())
-            st.caption(f"Ses {avant} site(s) deviendront non rattachés, ses {nbq} équipe(s) resteront constituées mais sans antenne, et son chef sera libéré.")
+            st.caption(f"Ses {int((rattachement == choix).sum())} site(s) deviendront non rattachés, ses {nbq} équipe(s) resteront constituées mais sans antenne, et son chef sera libéré.")
             sur = st.checkbox("Je confirme la suppression", key=f"org_a_sup_{cle}")
             if st.button("Supprimer l'antenne", disabled=not (sur and edition), key=f"org_a_supb_{cle}"):
                 valider(O.supprimer_antenne(e, choix), f"Antenne {a['nom']} supprimée.")
+
+    section_title("SITES DE CHAQUE ANTENNE")
+    par_ant = sites.drop(columns=["Antenne proposée", "Distance au centre antenne (km)"], errors="ignore")
+    par_ant.insert(0, "Antenne", rattachement.map(NOMS).fillna(O.NON_RATTACHE))
+    st.caption("D'après la dernière répartition enregistrée.")
+    tableau(par_ant, "org_zone", "Sites par antenne", "AER_sites_par_antenne", filtres=["Antenne", "Phase", "Région", "Département"], recherche=True, hauteur=420,
+            unite="site(s)", tri=["Antenne", "Nom du site", "Région", "Département", "Arrondissement"], totaux=["Puissance (kWc)"])
 
 # ============================================================================= ÉQUIPES
 with t_eq:
     section_title(f"RÉPARTITION DES {len(e['equipes'])} ÉQUIPES ENTRE LES ANTENNES")
     prop = O.proposer_equipes(e, sites)
-    st.caption("Proposition de départ : une équipe par antenne, puis chaque équipe restante va à l'antenne qui a le plus de sites par équipe. Elle ne tient pas compte "
+    st.caption("Indiquez le nombre d'équipes de chaque antenne. Le bouton de calcul est facultatif ; sa règle : une équipe par antenne, puis chaque équipe restante va à l'antenne qui a le plus de sites par équipe. Il ne tient pas compte "
                "des distances, de l'état des routes ni de la sécurité : ajustez-la selon le terrain.")
     nb_sites = rattachement.value_counts()
+    if not e["meta"].get("zones_validees"):
+        st.info("Confirmez d'abord la répartition des zones (onglet « Antennes et zones ») : le nombre de sites par antenne en dépend.")
     with st.form(f"org_rep_{V}"):
         nombres, cols = {}, st.columns(4)
         for j, (i, nom) in enumerate(NOMS.items()):
             actuel = sum(q["antenne"] == i for q in e["equipes"].values())
-            nombres[i] = cols[j % 4].number_input(f"{nom} · {int(nb_sites.get(i, 0))} sites", 0, 50, actuel, key=f"org_q_{i}_{V}", help=f"Proposition : {prop[i]} équipe(s)")
+            nombres[i] = cols[j % 4].number_input(f"{nom} · {int(nb_sites.get(i, 0))} sites", 0, 50, actuel, key=f"org_q_{i}_{V}", help=f"Calcul selon les sites : {prop[i]} équipe(s)")
         c1, c2, _ = st.columns([1.2, 1.6, 1.2])
         rep_ok = c1.form_submit_button("💾 Enregistrer la répartition", type="primary", disabled=not edition)
-        rep_auto = c2.form_submit_button("⚖️ Appliquer la proposition selon le nombre de sites", disabled=not edition)
+        rep_auto = c2.form_submit_button("⚖️ Calculer selon le nombre de sites", disabled=not edition or not e["zones"])
     if rep_auto:
         valider(O.placer_equipes(e, prop), "Équipes réparties selon le nombre de sites.")
     if rep_ok:
@@ -343,10 +385,11 @@ with t_aff:
     vacants = besoins.set_index("Profil")["Postes vacants"]
     kpi_row([(f"{lib} : libres / postes vacants", f"{libres[pr]} / {int(vacants[pr])}", None)
              for pr, lib in (("Ingénieur", "Ingénieurs"), ("Technicien", "Techniciens"), ("Chauffeur", "Chauffeurs"), (O.CHEF, "Chefs"))])
-    with st.expander("✨ Proposition automatique pour les postes vacants", expanded=not e["affectations"]):
+    with st.expander("✨ Proposition automatique pour les postes vacants", expanded=False):
         n_prop, lignes = O.proposer_affectations(e)
         if lignes.empty:
-            st.info("Aucun poste vacant ne peut être pourvu avec les agents libres.")
+            st.info("Placez d'abord les équipes dans les antennes (onglet « Équipes »)." if all(not q["antenne"] for q in e["equipes"].values())
+                    else "Aucun poste vacant ne peut être pourvu avec les agents libres.")
         else:
             st.caption(f"{len(lignes)} affectation(s) possible(s). Chaque agent reste d'abord dans la zone où il travaille déjà ; "
                        f"{int((lignes['Changement de zone'] == 'Oui').sum())} devraient changer de zone. Les postes déjà pourvus ne changent pas et les chefs "
