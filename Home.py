@@ -71,6 +71,7 @@ MENU = {
     ] if (auth_desactivee() or r in {"admin", "direction", "sdmse", "technicien", "lecteur"}) else [],
     "Commercial et comptage": [
         P("18_", "Recettes et abonnés", "💵"),
+        P("28_", "Simulateur de recettes par phase", "🔮"),
         P("25_", "Clients institutionnels", "🏢"),
         P("21_", "Recharges Data Center", "🔋"),
         P("8_", "Statistiques des compteurs enregistrés au Data Center", "🔌"),
