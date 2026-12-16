@@ -85,6 +85,7 @@ MENU = {
     "Ressources": [
         P("3_", "Équipes terrain", "👷"),
         P("5_", "Organigramme", "🏢"),
+        P("29_", "Simulateur des besoins en personnel", "🧑‍🔧") if (auth_desactivee() or r in ROLES_PAIE | {"sdmse"}) else None,
         P("13_", "Masse salariale", "💼") if (auth_desactivee() or r in ROLES_PAIE) else None,
         P("12_", "Parc automobile", "🚗"),
     ],

@@ -277,6 +277,10 @@ if len(refus):
     st.warning("Plafond atteint, compteurs non comptés : " + ", ".join(f"{p} ({n_(v)})" for p, v in refus.items())
                + ". Le plafond vient de l'hypothèse de 0,4 kW par abonné ; modifiez ou videz la colonne « Plafond » si elle ne convient pas.")
 annees = sorted(sim["annee"].unique())
+# Résultat repris par le simulateur des besoins en personnel (comparaison des coûts aux recettes).
+memoriser(PAGE, "resultat", {str(a): {"recettes": round(float(g["recettes"].sum())),
+                                      "abonnes": round(float(g[g["mois"] == g["mois"].min()]["abonnes"].sum()))}
+                             for a, g in sim.groupby("annee")})
 for i, p in enumerate([p for p in sim["Phase"].unique() if p not in COULEURS]):
     COULEURS[p] = AUTRES[i % len(AUTRES)]
 
