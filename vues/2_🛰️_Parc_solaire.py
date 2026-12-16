@@ -5,6 +5,7 @@ import streamlit as st
 
 from utils.data import NAVY, BLUE, GOLD, CATEGORICAL
 from utils.loader import get_data
+from utils.tri import classer
 from utils.ui import PAGE_ICON, inject_base_style, section_title, plotly_base_layout, kpi_row, render_sidebar_footer
 
 st.set_page_config(page_title="Parc solaire — AER", page_icon=PAGE_ICON, layout="wide")
@@ -166,7 +167,19 @@ if sites is not None and not sites.empty:
     if f_search:
         view = view[view["Nom du site"].astype(str).str.contains(f_search, case=False, na=False)]
 
-    st.caption(f"{len(view)} site(s) affiché(s) sur {len(sites)}")
+    # Classement de la sélection : il s'applique au tableau affiché et au fichier téléchargé.
+    ORIGINE = "Ordre du fichier"
+    libelles = {"Nom du site": "Nom du site", "Région": "Région", "Département": "Département",
+                "Arrondissement": "Arrondissement", "Antenne proposée": "Antenne"}
+    tc1, tc2, tc3 = st.columns([1, 1, 2], vertical_alignment="bottom")
+    tri = tc1.selectbox("Classer par", [ORIGINE] + [c for c in libelles if c in view.columns],
+                        format_func=lambda c: libelles.get(c, c), key="parc_tri")
+    sens = tc2.segmented_control("Ordre alphabétique", ["A → Z", "Z → A"], default="A → Z", key="parc_tri_sens",
+                                 disabled=tri == ORIGINE)
+    if tri != ORIGINE:
+        view = classer(view, tri, puis="Nom du site", decroissant=sens == "Z → A")
+    tc3.caption(f"{len(view)} site(s) affiché(s) sur {len(sites)}"
+                + ("" if tri in (ORIGINE, "Nom du site") else " — à égalité, classés par nom de site"))
 
     tab_table, tab_charts = st.tabs(["📋 Tableau", "📊 Répartition"])
     with tab_table:
