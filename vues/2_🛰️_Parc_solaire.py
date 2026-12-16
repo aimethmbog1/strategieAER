@@ -5,6 +5,7 @@ import streamlit as st
 
 from utils.data import NAVY, BLUE, GOLD, CATEGORICAL
 from utils.loader import get_data
+from utils.export_sites import classement_standard, classeur_sites
 from utils.tranches import filtrer_tranches, tranche_des_sites
 from utils.tri import classer
 from utils.ui import PAGE_ICON, inject_base_style, section_title, plotly_base_layout, kpi_row, render_sidebar_footer
@@ -193,8 +194,23 @@ if sites is not None and not sites.empty:
     tab_table, tab_charts = st.tabs(["📋 Tableau", "📊 Répartition"])
     with tab_table:
         st.dataframe(view, width="stretch", hide_index=True, height=480)
-        st.download_button("⬇️ Télécharger cette sélection (CSV)", view.to_csv(index=False).encode("utf-8"),
-                            "sites_filtrés.csv", "text/csv")
+        # Classeur Excel : mêmes sites que le tableau ; classement choisi à l'écran, sinon phase, tranche, région, département, nom.
+        filtres = [f"{lib} = {', '.join(map(str, v))}" for lib, v in (("antenne", f_antenne), ("région", f_region), ("phase", f_phase),
+                                                                      ("tranche de la Phase 3", f_tranche)) if v]
+        if f_search:
+            filtres.append(f"nom contenant « {f_search} »")
+        if tri == ORIGINE:
+            xl, classement = classement_standard(view), "phase, tranche, région, département, nom du site"
+        else:
+            xl = view
+            classement = libelles[tri].lower() + (", puis nom du site" if tri != "Nom du site" else "") + (", de Z à A" if sens == "Z → A" else ", de A à Z")
+        jour = pd.Timestamp.now(tz="Africa/Douala")
+        dc1, dc2, _ = st.columns([1.2, 1.2, 1.6])
+        dc1.download_button("📗 Télécharger en Excel (mis en forme)", classeur_sites(xl, filtres, classement, jour, len(sites)),
+                            f"AER_centrales_{len(view)}_sites_{jour:%Y-%m-%d}.xlsx", width="stretch", type="primary", disabled=view.empty,
+                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="parc_xlsx")
+        dc2.download_button("⬇️ Télécharger en CSV", view.to_csv(index=False).encode("utf-8"),
+                            "sites_filtrés.csv", "text/csv", width="stretch")
     with tab_charts:
         cc1, cc2 = st.columns(2)
         with cc1:
