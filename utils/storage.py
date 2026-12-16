@@ -395,12 +395,16 @@ def _recharger(nom: str, defaut_factory) -> bool:
     df, version, ok = _charger_versionne(nom)
     if not ok and nom in st.session_state:
         return False
-    st.session_state[nom] = df if df is not None else defaut_factory()
-    st.session_state[f"_empreinte_{nom}"] = _empreinte(st.session_state[nom])
-    st.session_state[f"_version_{nom}"] = version
-    st.session_state[f"_vu_{nom}"] = visite_courante()
+    df = df if df is not None else defaut_factory()
+    # Le registre est retiré d'abord et reposé en dernier : si un clic interrompt le script entre les deux, il est simplement relu.
+    # Il n'est donc jamais présent sans sa version, qui protège des modifications simultanées.
+    st.session_state.pop(nom, None)
     for k in (f"_conflit_{nom}", f"_en_attente_{nom}"):
         st.session_state.pop(k, None)
+    st.session_state[f"_empreinte_{nom}"] = _empreinte(df)
+    st.session_state[f"_version_{nom}"] = version
+    st.session_state[f"_vu_{nom}"] = visite_courante()
+    st.session_state[nom] = df
     return True
 
 

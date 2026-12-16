@@ -59,26 +59,24 @@ def get_effective_roster(equipes_rows: pd.DataFrame | None, unassigned: pd.DataF
     premier appel (ou si un nouveau classeur est chargé), puis mise à jour par
     `appliquer_mouvement`. Ne modifie jamais les DataFrames d'origine."""
     sig = _signature(equipes_rows, unassigned)
-    if st.session_state.get("personnel_sig") != sig:
-        st.session_state["personnel_sig"] = sig
-        # Mouvements enregistrés durablement pour CE classeur source ? On les reprend.
-        stockee = charger("personnel_signature")
-        if stockee is not None and not stockee.empty and str(stockee.iloc[0, 0]) == sig:
-            eq_s, pool_s, mv_s = charger("personnel_equipes"), charger("personnel_unassigned"), charger("personnel_mouvements")
-            if eq_s is not None and pool_s is not None:
-                st.session_state["personnel_equipes"] = eq_s
-                st.session_state["personnel_unassigned"] = pool_s
-                st.session_state["personnel_mouvements"] = (
-                    mv_s if mv_s is not None else pd.DataFrame(columns=MOUVEMENTS_COLUMNS))
-                return st.session_state["personnel_equipes"], st.session_state["personnel_unassigned"]
-        st.session_state["personnel_equipes"] = (
-            equipes_rows.copy() if equipes_rows is not None else pd.DataFrame()
-        )
-        st.session_state["personnel_unassigned"] = (
-            unassigned.copy() if unassigned is not None else pd.DataFrame()
-        )
-        st.session_state["personnel_mouvements"] = pd.DataFrame(columns=MOUVEMENTS_COLUMNS)
-    return st.session_state["personnel_equipes"], st.session_state["personnel_unassigned"]
+    eq, pool = st.session_state.get("personnel_equipes"), st.session_state.get("personnel_unassigned")
+    if st.session_state.get("personnel_sig") == sig and eq is not None and pool is not None:
+        return eq, pool
+    # Tout est d'abord lu dans des variables ; la signature, qui vaut « chargé », est posée en dernier. Un clic pendant la lecture de la
+    # base interrompt le script à n'importe quelle ligne : l'exécution suivante doit alors recommencer, et non trouver des données absentes.
+    eq = pool = mv = None
+    stockee = charger("personnel_signature")
+    if stockee is not None and not stockee.empty and str(stockee.iloc[0, 0]) == sig:  # mouvements enregistrés pour CE classeur
+        eq, pool, mv = charger("personnel_equipes"), charger("personnel_unassigned"), charger("personnel_mouvements")
+    if eq is None or pool is None:
+        eq = equipes_rows.copy() if equipes_rows is not None else pd.DataFrame()
+        pool = unassigned.copy() if unassigned is not None else pd.DataFrame()
+        mv = None
+    st.session_state["personnel_equipes"] = eq
+    st.session_state["personnel_unassigned"] = pool
+    st.session_state["personnel_mouvements"] = mv if mv is not None else pd.DataFrame(columns=MOUVEMENTS_COLUMNS)
+    st.session_state["personnel_sig"] = sig
+    return eq, pool
 
 
 def get_mouvements() -> pd.DataFrame:
