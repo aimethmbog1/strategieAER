@@ -128,6 +128,18 @@ def test_zones_exclusives_le_niveau_fin_l_emporte(e, data):
     assert {"centre|lekie|saa", "centre|mefouetafamba|soa"} <= set(t["cle"])
 
 
+def test_un_territoire_pris_retire_ses_subdivisions(e, data):
+    s, a = data.sites, _ant(e, "NORD")
+    total = O.sites_libres(s, {})
+    assert total["littoral"] == 42 and total["littoral|moungo"] == 8
+    x = O.sites_libres(s, {"littoral": a})
+    assert not any(c.startswith("littoral") for c in x) and x["ouest"] == 39 and not any(c.startswith("littoral") for c in x if "|" in c)
+    x = O.sites_libres(s, {"littoral|moungo": a})
+    assert x["littoral"] == 34 and not any(c.startswith("littoral|moungo") for c in x) and "littoral|nkam" in x
+    tous = {c: a for c in total if c.startswith("littoral|") and c.count("|") == 1}
+    assert "littoral" not in O.sites_libres(s, tous)  # tous ses départements pris : la région n'est plus proposée
+
+
 def test_creation_homonymes_et_suppression_d_antenne(e, data):
     assert O.enregistrer_agent(e, {"nom": "Djawoé", "prenom": "SAMUEL", "profil": "Ingénieur"})[2]
     assert O.homonymes(e, "MATEKE", "Christian Blondel EPONGO")[0] or O.homonymes(e, "MATEKE", "Christian Blondel EPONGO")[1]
@@ -192,6 +204,10 @@ def test_parcours_de_la_page(page, monkeypatch):
             at.multiselect(key=f"org_z_{ids[nom]}_Région_{v()}").set_value(zones)
     at.run()
     assert "nord" not in " ".join(at.multiselect(key=f"org_z_{ids['SUD']}_Région_{v()}").options).lower().split(" · ")[0]
+    for i in ids.values():  # régions prises : leurs départements et arrondissements ne figurent plus nulle part, seul le Sud reste
+        for niv in ("Département", "Arrondissement"):
+            opts = at.multiselect(key=f"org_z_{i}_{niv}_{v()}").options
+            assert opts and all("Sud" in o and "Sud-Ouest" not in o for o in opts)
     assert bouton("Confirmer la répartition").disabled  # le Sud n'a pas d'antenne
     _clic(at, "Enregistrer le brouillon")
     assert len(_etat(at)["zones"]) == 9 and not _etat(at)["meta"]["zones_validees"]

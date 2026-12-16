@@ -232,19 +232,24 @@ def composer_zones():
         return [c for niv in O.NIVEAUX for c in st.session_state.get(cle_w(i, niv), [c for c, a in e["zones"].items() if a == i and O.niveau_de(c) == niv])]
 
     brouillon = {i: choisis(i) for i in NOMS}
-    apercu = O.rattacher(sites, {c: i for i, cs in brouillon.items() for c in cs})
+    prises = {c: i for i, cs in brouillon.items() for c in cs}
+    apercu, libres_z = O.rattacher(sites, prises), O.sites_libres(sites, prises)
     for i, nom in NOMS.items():
         x = sites[apercu == i]
-        ailleurs = {c for j, cs in brouillon.items() if j != i for c in cs}
         with st.container(border=True):
             c0, *cols = st.columns([1.1, 1.3, 1.3, 1.3])
             c0.markdown(f"**{nom}**  \n{len(x)} site(s)  \n" + f"{x['Puissance (kWc)'].sum():,.1f} kWc".replace(",", " ").replace(".", ","))
             for col, niv in zip(cols, O.NIVEAUX):
-                col.multiselect(f"{niv}s", [c for c in par_niveau[niv] if c not in ailleurs], [c for c, a in e["zones"].items() if a == i and O.niveau_de(c) == niv and c in LIB],
+                col.multiselect(f"{niv}s", [c for c in par_niveau[niv] if prises.get(c) == i or (c not in prises and c in libres_z)], [c for c, a in e["zones"].items() if a == i and O.niveau_de(c) == niv and c in LIB],
                                 format_func=lambda c: f"{LIB[c]} · {NBS[c]}", key=cle_w(i, niv), placeholder="Choisir…", disabled=not edition,
                                 select_all=False, filter_mode="prefix", wrap=True)  # « Nord » + Entrée ne doit choisir que le Nord
-    st.caption("Le nombre à côté de chaque nom est son nombre de sites. Un territoire déjà choisi pour une antenne n'est plus proposé aux autres. Le niveau le plus fin "
-               "l'emporte : un département donné à une antenne est retiré de la région d'une autre.")
+    st.caption("Le nombre à côté de chaque nom est son nombre total de sites. **Ce qui est déjà pris disparaît de toutes les listes** : une région choisie retire ses "
+               "départements et ses arrondissements, un département choisi retire ses arrondissements. Pour partager une région entre plusieurs antennes, "
+               "choisissez ses départements au lieu de la région entière.")
+    partiels = [f"**{LIB[c]}** ({libres_z[c]} site(s) restant(s) sur {NBS[c]})" for niv in O.NIVEAUX[:2] for c in par_niveau[niv]
+                if c not in prises and 0 < libres_z.get(c, 0) < NBS[c]]
+    if partiels:
+        st.info("Déjà partagé en partie : " + ", ".join(partiels) + ". Choisir ce nom ne donnera que les sites restants.")
 
     section_title("APERÇU DE LA RÉPARTITION")
     p = pd.to_numeric(sites["Puissance (kWc)"], errors="coerce").fillna(0)

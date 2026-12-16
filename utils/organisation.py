@@ -162,6 +162,14 @@ def rattacher(sites: pd.DataFrame, zones: dict) -> pd.Series:
     return g["c3"].map(zones).fillna(g["c2"].map(zones)).fillna(g["c1"].map(zones)).fillna("")
 
 
+def sites_libres(sites: pd.DataFrame, zones: dict) -> dict[str, int]:
+    """Nombre de sites encore sans antenne dans chaque territoire. Un territoire absent du résultat est entièrement pris : choisir une région
+    retire donc ses départements et ses arrondissements, et choisir un département retire ses arrondissements."""
+    g = geographie(sites)
+    g = g[rattacher(sites, zones) == ""]
+    return pd.concat([g["c1"], g["c2"], g["c3"]]).value_counts().to_dict()
+
+
 def definir_repartition(e: dict, zones: dict[str, list[str]], confirmer: bool = False, par: str = "", le: str = "") -> tuple[dict, list[str]]:
     """Remplace toute la répartition : {antenne: [territoires]}. Un même territoire dans deux antennes est refusé.
     Une répartition seulement enregistrée (brouillon) n'est plus confirmée."""
