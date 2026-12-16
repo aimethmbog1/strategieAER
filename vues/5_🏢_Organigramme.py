@@ -3,6 +3,7 @@ import streamlit as st
 
 from utils.data import GOLD, GREEN, AMBER, RED
 from utils.loader import get_data
+from utils.referentiel import est_publiee
 from utils.personnel import (
     appliquer_mouvement, couverture_par_antenne, destination_options,
     effectif_actuel_par_antenne, enregistrer_mouvement, get_effective_roster, get_mouvements,
@@ -102,7 +103,8 @@ st.write("")
 #    entre antennes RH, contrairement à la feuille solaire).
 # =========================================================================
 section_title("RÉPARTITION ACTUELLE DU PERSONNEL PAR ANTENNE (référentiel RH)")
-st.caption(
+PUBLIEE = est_publiee(eq_effectif)
+st.caption("Mêmes antennes que le schéma ci-dessus : l'organisation publiée est unique. La taille de chaque secteur reflète l'effectif des équipes en poste." if PUBLIEE else
     "⚠️ Référentiel **différent** du schéma ci-dessus : la feuille « Données - Équipes » découpe le "
     "personnel en 9 antennes nommées **par région** (Nord, Adamaoua, Est…), pas par ville comme les "
     "antennes du parc solaire — les deux listes ne correspondent pas une à une. Affiché ici à plat "
@@ -169,6 +171,10 @@ st.write("")
 #    projets) : jamais écrit dans le classeur source.
 # =========================================================================
 section_title("↔️ MOUVEMENT DE PERSONNEL")
+if PUBLIEE:
+    st.info("Les affectations se font maintenant dans la page « Personnel, antennes et équipes » : elles y sont enregistrées et visibles ici aussitôt.")
+    render_sidebar_footer(data.generated_on)
+    st.stop()
 st.caption(
     "Déplacez un agent — y compris depuis le **personnel non affecté à une équipe** — vers un autre "
     "poste. Les pages « Équipes terrain », l'onglet RH de Home et les besoins d'acquisition de véhicules "

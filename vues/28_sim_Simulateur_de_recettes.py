@@ -14,10 +14,12 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from utils import simulateur_recettes as S
+from utils.qualite import bandeau
 from utils.data import BLUE, GOLD, GREEN, GREY, NAVY, RED
 from utils.parametres import memoriser, valeur
 from utils.recharges import COLONNES_BASE, MOIS_FR, enrichir, lire_classeur_recharges
-from utils.storage import charger, charger_fichiers
+from utils.fichiers import COMPTEURS, fichier_de_travail
+from utils.storage import charger
 from utils.ui import PAGE_ICON, inject_base_style, kpi_row, plotly_base_layout, render_sidebar_footer, section_title
 
 st.set_page_config(page_title="Simulateur de recettes — AER", page_icon=PAGE_ICON, layout="wide")
@@ -94,12 +96,17 @@ hist = enrichir(reg[[c for c in COLONNES_BASE if c in reg.columns]])
 hist = hist[hist["recettes"].fillna(0) > 0].reset_index(drop=True)
 fiables, ecartes = S.mois_fiables(hist)
 
-depot = charger_fichiers("tableau_compteurs_classeur") or []
-contenu = depot[-1]["contenu"] if depot else (DATA / "tableau_de_bord_compteurs_AER.xlsx").read_bytes()
+contenu, _ = fichier_de_travail(COMPTEURS)
+if contenu is None:
+    st.title("🔮 Simulateur de recettes par phase")
+    st.info("Le classeur des compteurs n'est pas encore dans la base. Déposez-le dans la page « Tableau de bord des compteurs ».")
+    render_sidebar_footer("")
+    st.stop()
 parc, n_prefixe = _parc(hashlib.sha1(contenu).hexdigest(), contenu)
 total_parc = int(parc["Abonnés"].sum())
 
 st.title("🔮 Simulateur de recettes par phase")
+bandeau("recettes_sim")
 st.caption("Recettes simulées = nombre d'abonnés × prix moyen de recharge, par phase, par mois et par année. "
            "Les valeurs de départ viennent des données de l'application ; modifiez-les librement.")
 

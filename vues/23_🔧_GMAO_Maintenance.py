@@ -5,6 +5,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
+from utils.qualite import bandeau
 from utils.tableau import decrire, tableau
 from utils import gmao as gj
 from utils import gmao_core as gc
@@ -135,6 +136,7 @@ if st.session_state.get("_gm_ok"):
 
 mod = st.session_state["gm_mod"]
 st.title("🔧 GMAO — Maintenance des centrales")
+bandeau("maintenance")
 
 
 # ============================================================================= ACCUEIL

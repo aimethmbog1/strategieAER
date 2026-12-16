@@ -10,7 +10,57 @@ from .data import AERData, load_workbook_data
 DEFAULT_PATH = Path(__file__).resolve().parent.parent / "data.xlsx"
 
 
-def get_data() -> AERData | None:
+def _referentiel(data: AERData | None) -> AERData | None:
+    """Applique l'organisation publiée, si elle est en vigueur (utils/referentiel.py). Le résultat est gardé tant que rien n'a changé."""
+    if data is None or data.sites is None or data.sites.empty:
+        return data
+    from . import organisation as O, referentiel as R
+    from .storage import _empreinte
+    try:
+        e = O.lire(data.equipes_rows, data.unassigned)
+        v = R.version_a(e)
+        if not v or v["source"] == R.CLASSEUR:
+            return data
+        cle = (st.session_state.get("_classeur_lu"), len(data.sites), v["id"], _empreinte(O.vers_table(e)))
+        garde = st.session_state.get("_referentiel_applique")
+        if not garde or garde[0] != cle:
+            garde = (cle, R.appliquer(data, e, v))
+            st.session_state["_referentiel_applique"] = garde
+        return R.copie(garde[1])  # une page qui modifie ses tableaux ne doit pas altérer la copie gardée
+    except Exception as exc:  # noqa: BLE001
+        st.warning(f"⚠️ L'organisation publiée n'a pas pu être appliquée : cette page montre celle du classeur ({exc}).")
+        return data
+
+
+def sites_en_vigueur():
+    """Sites du classeur avec leur antenne en vigueur, pour les pages qui n'affichent pas le choix du classeur. None si indisponible."""
+    from .storage import charger_fichiers
+    try:
+        contenu = st.session_state.get("file_bytes")
+        if contenu is None:
+            f = charger_fichiers("classeur_principal")
+            contenu = f[0]["contenu"] if f else DEFAULT_PATH.read_bytes()
+        brut = load_workbook_data(contenu)
+        data = _referentiel(brut)
+        return None if data is brut else data.sites  # None : rien n'est publié, chaque page garde ses propres antennes
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def antennes_publiees(d, cible: str, **colonnes):
+    """Réécrit la colonne d'antenne d'une liste de sites propre à une page (voir referentiel.remplacer_antennes) ; sans version publiée, rien ne change."""
+    from .referentiel import remplacer_antennes
+    sites = sites_en_vigueur()
+    return d if sites is None or d is None or d.empty else remplacer_antennes(d, cible, sites, **colonnes)
+
+
+def get_data(brut: bool = False) -> AERData | None:
+    """Données de l'application, avec l'organisation des antennes en vigueur ; `brut` : telles que dans le classeur."""
+    data = _lire()
+    return data if brut else _referentiel(data)
+
+
+def _lire() -> AERData | None:
     """Renvoie les données déjà chargées (session_state), ou tente de charger
     le fichier fourni par défaut avec l'application. Affiche l'uploader dans
     la barre latérale sur chaque page pour permettre de changer de fichier

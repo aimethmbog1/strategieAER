@@ -4,6 +4,7 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
+from utils.qualite import bandeau
 from utils.tableau import classeur, tableau
 from utils import gmao_core as gc
 from utils import gmao_indicateurs as gi
@@ -41,6 +42,7 @@ def fig_(fig, hauteur=330, **kw):
 
 
 st.title("🛠️ Suivi de la maintenance des centrales")
+bandeau("maintenance")
 st.caption("Pilotage de la maintenance du parc à partir des données déjà présentes dans le GMAO : journaux de "
            "maintenance importés, bons d'intervention, inspections, affectations par zone et supervision.")
 st.markdown("""<style>

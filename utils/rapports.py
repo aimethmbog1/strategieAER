@@ -233,7 +233,7 @@ def build_global_report(data, projets_view: pd.DataFrame, revolving_view: pd.Dat
                                       marker=dict(colors=[GREEN, AMBER, RED]))])
         fig = plotly_base_layout(fig, height=320, legend=True)
         sections.append({
-            "titre": "Statut des 16 équipes terrain",
+            "titre": f"Statut des {len(grid)} équipes terrain",
             "texte": "Répartition Complète / Partielle / Critique, à partir de la feuille Dashboard du "
                      "classeur AER.",
             "image_bytes": _fig_to_png_bytes(fig),

@@ -5,6 +5,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
+from utils.qualite import bandeau
 from utils.tableau import tableau
 from utils.data import NAVY, GOLD, GREY, GREEN, RED
 from utils.loader import get_data
@@ -102,6 +103,7 @@ def appliquer_saisie(reg: pd.DataFrame, periode: pd.Period, valeurs: dict) -> tu
 
 
 st.title("🔋 Recharges Data Center")
+bandeau("recettes_dc")
 st.caption("Recettes des recharges prépayées des abonnés enregistrées par le Data Center (Meter Data System), "
            "consolidées par mois depuis 2021 à partir du classeur « Suivi des recharges ».")
 if msg := st.session_state.pop("_recharges_saisie_ok", None):

@@ -3,6 +3,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
+from utils.qualite import bandeau
 from utils.tranches import filtrer_tranches, tranche_des_sites
 from utils.tableau import decrire, tableau
 from utils.data import NAVY, BLUE, GOLD, RED, GREEN, AMBER, CATEGORICAL
@@ -18,6 +19,7 @@ if data is None:
     st.stop()
 
 st.title("🗺️ Carte d'électrification — AER")
+bandeau("sites", "distances")
 st.caption(
     "Vue géographique unique du parc solaire : 499 sites, réseau d'antennes, charge de personnel et "
     "distances. Une seule carte, plusieurs couches activables — rien n'est affiché au-delà de ce que "
@@ -41,7 +43,7 @@ with st.expander("ℹ️ Ce que cette carte représente exactement — à lire a
         "n'est **pas** une distance routière ni un temps de trajet — ces données ne sont pas dans le classeur, "
         "elles ne sont donc pas affichées ici.\n"
         "- **Personnel affiché sur la carte** : uniquement l'« Effectif recommandé » de la feuille "
-        "« Antennes — Détail solaire », qui partage le même référentiel d'antennes que les sites. Le statut "
+        "« Antennes — Détail solaire », qui partage le même référentiel d'antennes que les sites. Tant que la nouvelle organisation n'est pas publiée, le statut "
         "réel des 16 équipes terrain (feuille « Données - Équipes ») utilise un découpage régional différent "
         "(9 antennes nommées par région, pas par ville) qui ne correspond pas antenne pour antenne à celui des "
         "sites — il n'est donc **pas superposé** ici pour ne pas créer un lien géographique trompeur. Ce "

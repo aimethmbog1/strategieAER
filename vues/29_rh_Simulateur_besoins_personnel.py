@@ -8,6 +8,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from utils import simulateur_rh as H
+from utils.qualite import bandeau
 from utils.auth import ROLES_PAIE, auth_desactivee, require_role, role
 from utils.data import AMBER, BLUE, GOLD, GREEN, GREY, NAVY, RED
 from utils.loader import get_data
@@ -64,6 +65,7 @@ pres, n_equipes = H.effectif_present(equipes, pool)
 sites0 = pd.to_numeric(data.antennes_detail.set_index("Antenne")["Nb sites"], errors="coerce").fillna(0)
 
 st.title("🧑‍🔧 Simulateur des besoins en personnel")
+bandeau("besoins_rh")
 st.caption("Combien d'agents faut-il, combien en manque-t-il, quand les recruter et combien cela coûte. Les effectifs viennent "
            "du registre du personnel, les salaires du moteur de paie de l'application.")
 
@@ -86,7 +88,7 @@ if mode == "actuel":
 else:
     ajout_eq = 0
     sites_eq = float(c[3].number_input("Sites par équipe", 1, 500, int(valeur(PAGE, "sites_eq", 31)), 1, key="rh_sites_eq",
-                                       help="Aujourd'hui : environ 31 sites par équipe (499 sites, 16 équipes)."))
+                                       help=f"Aujourd'hui : environ {sites0.sum() / max(n_equipes, 1):.0f} sites par équipe ({sites0.sum():.0f} sites, {n_equipes} équipes)."))
     memoriser(PAGE, "sites_eq", int(sites_eq))
 c = st.columns(4)
 nv_sites = int(c[0].number_input("Nouveaux sites par an", 0, 1000, int(valeur(PAGE, "nv_sites", 0)), 5, key="rh_nv_sites",

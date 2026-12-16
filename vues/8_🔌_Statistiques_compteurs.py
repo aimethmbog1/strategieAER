@@ -15,6 +15,7 @@ from utils.theme_compteurs import (
     animated_counter, flow_diagram, saturation_bar, plotly_base_layout, render_sidebar_footer,
     kpi_card_row, gauge_chart,
 )
+from utils.loader import antennes_publiees
 from utils.compteurs import (
     read_excel_sheet_names, load_excel,
     est_format_holley, parse_date_from_filename, build_from_holley_files,
@@ -227,7 +228,7 @@ if df is None:
         "parc solaire AER** que l'application reconnaît et vers lesquelles elle corrige automatiquement "
         "les noms détectés dans tes fichiers Holley — aucune n'a encore de compteur installé ici."
     )
-    sites_ref = load_official_sites()
+    sites_ref = antennes_publiees(load_official_sites(), "antenne", nom="nom", region="region", departement="departement")
     if not sites_ref.empty:
         st.write("")
         section_title(f"{len(sites_ref)} LOCALITÉS OFFICIELLES DU PARC SOLAIRE AER, PAR RÉGION")
@@ -319,7 +320,7 @@ with st.sidebar.expander("Définir les objectifs (cibles éditables)", expanded=
     st.session_state["cpt_targets_df"] = targets_editees
     memoriser("compteurs", "objectifs", targets_editees)
 
-sites_ref = load_official_sites()
+sites_ref = antennes_publiees(load_official_sites(), "antenne", nom="nom", region="region", departement="departement")
 puissances_ref = load_puissances_sites()
 
 # =============================================================================

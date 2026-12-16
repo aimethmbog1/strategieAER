@@ -173,6 +173,13 @@ def equipe_options(equipes_rows: pd.DataFrame | None) -> list[str]:
     return opts
 
 
+def avec_valeurs_existantes(options: list[str], register: pd.DataFrame, colonne: str) -> list[str]:
+    """Ajoute les antennes déjà inscrites au registre : après un changement d'organisation, un véhicule garde la sienne jusqu'à sa réaffectation."""
+    if register is None or colonne not in register.columns:
+        return options
+    return options + sorted({str(v) for v in register[colonne].dropna() if str(v).strip()} - set(options))
+
+
 CHAUFFEUR_NON_DEFINI = "(aucun chauffeur désigné)"
 
 

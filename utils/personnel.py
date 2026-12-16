@@ -58,6 +58,8 @@ def get_effective_roster(equipes_rows: pd.DataFrame | None, unassigned: pd.DataF
     tenue en session, initialisée depuis les données réelles du classeur au
     premier appel (ou si un nouveau classeur est chargé), puis mise à jour par
     `appliquer_mouvement`. Ne modifie jamais les DataFrames d'origine."""
+    if equipes_rows is not None and equipes_rows.attrs.get("referentiel"):
+        return equipes_rows, unassigned  # organisation publiée : les agents viennent en direct de « Personnel, antennes et équipes »
     sig = _signature(equipes_rows, unassigned)
     eq, pool = st.session_state.get("personnel_equipes"), st.session_state.get("personnel_unassigned")
     if st.session_state.get("personnel_sig") == sig and eq is not None and pool is not None:

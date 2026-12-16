@@ -56,6 +56,11 @@ def _reco(priorite: str, categorie: str, titre: str, detail: str, source: str) -
 # section « Plan d'action prioritaire »), avec priorité renforcée pour les
 # équipes situées en région prioritaire (NOSO / Extrême-Nord).
 # ---------------------------------------------------------------------------
+def _source(data, feuille: str) -> str:
+    from .referentiel import est_publiee
+    return "Organisation publiée (page « Personnel, antennes et équipes »)" if est_publiee(data.equipes_rows) else feuille
+
+
 def _regle_plan_action(data, top_n: int = 8) -> list[dict]:
     out = []
     ap = data.action_plan
@@ -72,8 +77,8 @@ def _regle_plan_action(data, top_n: int = 8) -> list[dict]:
             "Haute" if prioritaire else ("Moyenne" if manques and manques != 0 else "Info"),
             "Réactivité des agents (RH)",
             f"{zone} — {manques} poste(s) manquant(s)" + (" · région prioritaire 🔶" if prioritaire else ""),
-            f"Profils manquants : {profils}. Recommandation (plan d'action du classeur AER) : {recommandation}",
-            "Feuille Dashboard — Plan d'action prioritaire (classeur AER)",
+            f"Profils manquants : {profils}. Recommandation (plan d'action) : {recommandation}",
+            _source(data, "Feuille Dashboard — Plan d'action prioritaire (classeur AER)"),
         ))
     return out
 
@@ -104,7 +109,7 @@ def _regle_manques_par_region(data) -> list[dict]:
             f"{zone} — {int(manques)} poste(s) manquant(s) (pourvus : {pourvus}) 🔶",
             "Région en crise explicitement ciblée pour la relance : le déficit RH ici freine directement "
             "la capacité à reprendre ou relancer des projets d'électrification dans cette zone.",
-            "Feuille Dashboard — table des manques RH par antenne/région (classeur AER)",
+            _source(data, "Feuille Dashboard — table des manques RH par antenne/région (classeur AER)"),
         ))
     return out
 
@@ -132,7 +137,7 @@ def _regle_charge_antennes(data, seuil_ratio_haut: float = 8.0) -> list[dict]:
             f"Couvre : {couverture}. Une charge élevée allonge mécaniquement le délai moyen entre deux "
             "visites d'un même site — cibler cette antenne en priorité pour un renfort ou un redéploiement "
             "améliore directement la réactivité de terrain.",
-            "Feuille Antennes — Détail solaire (classeur AER), colonne « Sites par agent »",
+            _source(data, "Feuille Antennes — Détail solaire (classeur AER), colonne « Sites par agent »"),
         ))
     return out
 

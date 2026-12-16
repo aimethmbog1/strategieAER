@@ -7,18 +7,21 @@ se choisissent dans la barre latérale, comme les cellules jaunes du classeur.
 """
 import hashlib
 from datetime import date
-from pathlib import Path
 
 import pandas as pd
 import plotly.express as px
 import streamlit as st
 
+from utils.qualite import bandeau
 from utils.tableau import tableau
 from utils.data import GOLD, GREEN, NAVY, RED
+from utils.fichiers import fichier_de_travail
+from utils.loader import antennes_publiees
 from utils.storage import (
-    charger_fichiers, enregistrer_fichiers, mettre_a_jour, registre_a_change, session_ou_stockage, version_base,
+    enregistrer_fichiers, mettre_a_jour, session_ou_stockage,
 )
 from utils.tableau_compteurs import (
+    avec_antennes,
     COLONNES_PLAN_EDITABLES, STATUTS, STATUTS_ACTION, Filtres, fiche_antenne, filtrer_compteurs,
     indicateurs, lire_classeur, lire_onglet_brut, par_antenne, par_localite, plan_avec_retard, priorites,
     region_x_phase, repartition, sensibilite, synthese_plan, top_localites,
@@ -31,7 +34,6 @@ inject_base_style()
 CLE_CLASSEUR = "tableau_compteurs_classeur"      # classeur déposé (base de données)
 CLE_PLAN = "tableau_compteurs_plan"              # suivi du plan d'action saisi dans l'application
 CLE_DECISIONS = "tableau_compteurs_decisions"    # décisions AER sur les adresses à valider
-FICHIER_INTEGRE = Path(__file__).resolve().parent.parent / "data" / "tableau_de_bord_compteurs_AER.xlsx"
 
 
 # ----------------------------------------------------------------------------- formats
@@ -88,21 +90,14 @@ if depot is not None:
                                     f"classeur des compteurs : {depot.name}"):
                 st.toast("Classeur enregistré dans la base de données", icon="💾")
             st.session_state["_tdbc_enregistre"] = (depot.name, len(contenu))
-            st.session_state.pop("_tdbc_base", None)
         except Exception as exc:  # noqa: BLE001
             st.error(f"Classeur refusé : {exc}")
             contenu = None
 if contenu is None:
-    if "_tdbc_base" not in st.session_state or registre_a_change(CLE_CLASSEUR, st.session_state.get("_tdbc_version")):
-        st.session_state["_tdbc_base"] = charger_fichiers(CLE_CLASSEUR) or []
-        st.session_state["_tdbc_version"] = version_base(CLE_CLASSEUR)
-    if st.session_state["_tdbc_base"]:
-        f0 = st.session_state["_tdbc_base"][-1]
-        contenu, source = f0["contenu"], f"base de données : {f0['fichier']}"
-    elif FICHIER_INTEGRE.exists():
-        contenu, source = FICHIER_INTEGRE.read_bytes(), "classeur intégré à l'application"
+    contenu, source = fichier_de_travail(CLE_CLASSEUR)
 
 st.title("📟 Tableau de bord des compteurs")
+bandeau("abonnes")
 if msg := st.session_state.pop("_tdbc_msg", None):
     st.success(msg)
 if contenu is None:
@@ -118,6 +113,7 @@ with st.spinner("Lecture du classeur (première ouverture : quelques secondes)�
         st.error(f"Lecture du classeur impossible : {exc}")
         st.stop()
 
+cl = avec_antennes(cl, antennes_publiees)
 st.caption(cl.sous_titre.split(" Choisissez")[0] if cl.sous_titre else
            "Export Holley rattaché aux 499 centrales du parc solaire AER.")
 

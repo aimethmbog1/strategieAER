@@ -4,6 +4,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+from utils.qualite import bandeau
 from utils.tableau import decrire, tableau
 from utils.data import NAVY, BLUE, GOLD
 from utils.loader import get_data
@@ -31,6 +32,7 @@ def _fcfa(x) -> str:
 
 
 st.title("📒 Suivi budgétaire — exécution des activités")
+bandeau("budget")
 st.caption("Prévisions, engagements et paiements par activité et par tâche, avec les indicateurs de performance. "
            "Le registre est initialisé avec le budget 2027 de la SDMSE (264 108 000 FCFA, 9 activités) ; "
            "les montants engagés, payés et les réalisations se saisissent au fil de l'exercice.")

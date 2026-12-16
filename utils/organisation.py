@@ -81,7 +81,7 @@ def _profil_depart(role: str, poste: str) -> str:
 
 def etat_depart(equipes: pd.DataFrame | None, pool: pd.DataFrame | None) -> dict:
     """Personnel repris du classeur, huit antennes sans zone et quatorze équipes sans antenne : toute la répartition revient à l'utilisateur."""
-    e = {"personnel": {}, "antennes": {}, "zones": {}, "equipes": {}, "affectations": {}, "besoins": {}, "meta": {"zones_validees": False, "version": 2}}
+    e = {"personnel": {}, "antennes": {}, "zones": {}, "equipes": {}, "affectations": {}, "besoins": {}, "versions": {}, "meta": {"zones_validees": False, "version": 2}}
     lignes = []
     for d in (equipes, pool):
         if d is not None and len(d):
@@ -515,13 +515,13 @@ def points_attention(e: dict, sites: pd.DataFrame) -> list[str]:
 # ============================================================================= conservation
 def vers_table(e: dict) -> pd.DataFrame:
     lignes = []
-    for objet in ("personnel", "antennes", "zones", "equipes", "affectations", "besoins", "meta"):
-        lignes += [{"objet": objet, "id": str(i), "contenu": json.dumps(v, ensure_ascii=False)} for i, v in e[objet].items()]
+    for objet in ("personnel", "antennes", "zones", "equipes", "affectations", "besoins", "versions", "meta"):
+        lignes += [{"objet": objet, "id": str(i), "contenu": json.dumps(v, ensure_ascii=False)} for i, v in e.get(objet, {}).items()]
     return pd.DataFrame(lignes, columns=["objet", "id", "contenu"])
 
 
 def depuis_table(t: pd.DataFrame) -> dict:
-    e = {o: {} for o in ("personnel", "antennes", "zones", "equipes", "affectations", "besoins", "meta")}
+    e = {o: {} for o in ("personnel", "antennes", "zones", "equipes", "affectations", "besoins", "versions", "meta")}
     for r in t.itertuples(index=False):
         if r.objet in e:
             e[r.objet][str(r.id)] = json.loads(r.contenu)

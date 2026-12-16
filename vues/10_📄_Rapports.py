@@ -24,7 +24,7 @@ st.caption("Rapport de synthèse PDF — assemble les indicateurs déjà calcul�
 with st.expander("ℹ️ Ce que ce rapport contient exactement", expanded=False):
     st.markdown(
         """
-Le rapport assemble, dans l'ordre : les KPI de la page d'accueil, le statut des 16 équipes terrain, le plan
+Le rapport assemble, dans l'ordre : les KPI de la page d'accueil, le statut des équipes terrain, le plan
 d'action RH prioritaire (top 10, calculé dans le classeur), la répartition des sites par région, le suivi de
 projets (si des lignes ont été saisies sur la page « Suivi de projets »), le Fonds revolving (si des dossiers
 ont été saisis sur sa page), et le top 15 des recommandations de l'« Agent conseil ».

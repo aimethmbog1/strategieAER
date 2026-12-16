@@ -92,6 +92,7 @@ MENU = {
     "Administration": [
         P("14_", "Administration", "🛡️") if (auth_desactivee() or r == "admin") else None,
         P("22_", "Explorateur de la base", "🗄️") if (auth_desactivee() or r in {"admin", "direction", "sdmse"}) else None,
+        P("53_", "Qualité et sources des données", "✅"),
         P("6_", "Notes et méthodologie", "📝"),
         P("15_", "Mentions et confidentialité", "⚖️"),
     ],

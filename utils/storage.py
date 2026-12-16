@@ -58,6 +58,11 @@ REGISTRES = {
     "plaidoyer_textes": "Dossier de plaidoyer — textes",
     "plaidoyer_references": "Dossier de plaidoyer — références validées",
     "recharges_datacenter": "Recharges Data Center — données mensuelles",
+    "recharges_datacenter_journal": "Recharges Data Center — journal des saisies",
+    "tableau_compteurs_classeur": "Tableau de bord des compteurs — classeur (données nominatives)",
+    "tableau_compteurs_plan": "Tableau de bord des compteurs — suivi du plan d'action",
+    "tableau_compteurs_decisions": "Tableau de bord des compteurs — décisions sur les adresses",
+    "qualite_audits": "Qualité des données — audits enregistrés",
     "classeur_principal": "Classeur de données principal (parc solaire, équipes)",
     "compteurs_lots": "Statistiques compteurs — lots Holley déposés",
     "parametres_pages": "Réglages des pages (seuils, phases, objectifs, options, corrections)",
@@ -313,7 +318,9 @@ def lire_journal(limite: int = 2000) -> pd.DataFrame:
 
 # ------------------------------------------------------------------ sauvegarde complète
 def sauvegarde_complete() -> bytes:
-    """Classeur Excel : une feuille « _index » + une feuille JSON par registre + le journal."""
+    """Ancien format, remplacé par utils/sauvegarde.py (qui contient aussi le Data Center et les centrales) ; gardé pour relire les anciennes sauvegardes.
+
+    Classeur Excel : une feuille « _index » + une feuille JSON par registre + le journal."""
     buf = io.BytesIO()
     index = []
     with pd.ExcelWriter(buf, engine="openpyxl") as xw:

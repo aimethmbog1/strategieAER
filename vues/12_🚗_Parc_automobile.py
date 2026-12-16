@@ -17,7 +17,7 @@ from utils.vehicules import (
     ENTITES_PARC, EQUIPE_NON_AFFECTEE, CHAUFFEUR_NON_DEFINI, TYPES_VEHICULE_OPTIONS, TYPE_NON_RENSEIGNE,
     STATUTS_OPERATIONNELS, TYPES_EVENEMENT, REGISTER_COLUMNS, JOURNAL_COLUMNS,
     SEUIL_AGE_REFORME_DEFAUT_ANS, RESERVE_APPRO_COORDINATION,
-    get_register, set_register, next_vehicule_id, equipe_options,
+    get_register, set_register, next_vehicule_id, equipe_options, avec_valeurs_existantes,
     get_journal, set_journal, with_age_and_reforme, journal_summary, besoins_par_equipe,
     chauffeurs_disponibles, doublons_chauffeurs, chauffeurs_hors_antenne,
     besoins_acquisition_par_equipe, vehicules_non_affectes_disponibles, besoin_acquisition_global,
@@ -95,7 +95,7 @@ partagé, budget) n'entre dans ce calcul, faute de règle officielle communiqué
     )
 
 equipes, _unassigned_effectif = get_effective_roster(data.equipes_rows, data.unassigned)
-opts_equipes = equipe_options(equipes)
+opts_equipes = avec_valeurs_existantes(equipe_options(equipes), get_register(), "Équipe affectée")
 
 tab_registre, tab_affectation, tab_usage, tab_stats = st.tabs(
     ["🚗 Registre des véhicules", "📍 Affectation", "⛽ Utilisation & chauffeurs", "📊 Statistiques & réforme"]

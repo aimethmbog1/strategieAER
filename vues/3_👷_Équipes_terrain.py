@@ -3,6 +3,8 @@ import plotly.express as px
 import streamlit as st
 
 from utils import organisation as O
+from utils import referentiel as R
+from utils.qualite import bandeau
 from utils.auth import peut_modifier, utilisateur
 from utils.data import NAVY, BLUE, GREEN, RED, GOLD, AMBER, CATEGORICAL
 from utils.loader import get_data
@@ -17,11 +19,12 @@ from utils.ui import (
 st.set_page_config(page_title="Personnel et antennes — AER", page_icon=PAGE_ICON, layout="wide")
 inject_base_style()
 
-data = get_data()
+data = get_data(brut=True)  # cette page compose l'organisation : elle part toujours du classeur
 if data is None:
     st.stop()
 
 st.title("👷 Personnel, antennes et équipes")
+bandeau("equipes")
 eq, unassigned_effectif = get_effective_roster(data.equipes_rows, data.unassigned)
 sites = data.sites
 if sites is None or sites.empty:
@@ -312,6 +315,47 @@ def composer_zones():
         erreurs(err) if err else valider(n, "Brouillon enregistré. La répartition n'est pas encore confirmée.")
 
 
+def publication():
+    """Rend l'organisation composée ici valable pour toutes les pages, à partir d'une date."""
+    section_title("APPLIQUER À TOUTE LA PLATEFORME")
+    active = R.version_a(e)
+    composee = bool(active and active["source"] == R.COMPOSEE)
+    if composee:
+        st.success(f"✅ Les autres pages utilisent l'organisation composée ici (version {active['id']}, en vigueur depuis le {pd.Timestamp(active['du']):%d/%m/%Y}).")
+        if active["zones"] != e["zones"] or active["antennes"] != e["antennes"]:
+            st.warning("Les antennes ou les zones ont changé depuis cette version. Les autres pages gardent l'ancien découpage jusqu'à une nouvelle publication.")
+    else:
+        st.info("Les autres pages utilisent encore l'organisation du classeur (9 antennes, 16 équipes).")
+    a_venir = [(i, v) for i, v in e["versions"].items() if pd.Timestamp(v["du"]) > pd.Timestamp.now(tz="Africa/Douala").tz_localize(None)]
+    for i, v in a_venir:
+        st.info(f"La version {i} ({R.LIBELLES[v['source']].lower()}) prendra effet le {pd.Timestamp(v['du']):%d/%m/%Y}.")
+    st.caption("Les antennes et les zones sont figées à la publication. Les équipes et les agents restent à jour sans nouvelle publication. Rien n'est effacé : "
+               "chaque version reste dans l'historique et vous pouvez revenir à l'organisation du classeur.")
+    blocages = R.obstacles(e, sites)
+    for b in blocages:
+        st.markdown(f"- ⏳ {b}")
+    libres = int((rattachement == "").sum())
+    if not blocages:
+        if libres:
+            st.warning(f"{libres} site(s) n'ont pas d'antenne : ils apparaîtront partout sous « {O.NON_RATTACHE} ».")
+        with st.expander("Voir ce qui change pour les sites"):
+            projet = {"source": R.COMPOSEE, "antennes": e["antennes"], "zones": e["zones"]}
+            tableau(R.comparer(sites, active, projet), "org_pub", "Passage entre les deux découpages", "AER_passage_antennes", unite="passage(s)", totaux=["Sites", "Puissance (kWc)"])
+    sources = [R.COMPOSEE] * (not blocages) + [R.CLASSEUR] * composee
+    if sources:
+        with st.form(f"org_pub_form_{V}"):
+            c1, c2, c3 = st.columns([1.6, 1, 2])
+            src = c1.selectbox("Organisation à appliquer", sources, format_func=R.LIBELLES.get, key=f"org_pub_src_{V}")
+            du = c2.date_input("Date d'effet", pd.Timestamp.now(tz="Africa/Douala").date(), format="DD/MM/YYYY", key=f"org_pub_du_{V}")
+            note = c3.text_input("Motif ou référence de la décision *", key=f"org_pub_note_{V}")
+            if st.form_submit_button("📢 Appliquer à toute la plateforme", type="primary", disabled=not edition):
+                n, vid, err = R.publier(e, src, du, note, (utilisateur() or {}).get("nom", ""), sites)
+                erreurs(err) if err else valider(n, f"Version {vid} publiée : {R.LIBELLES[src].lower()}, à partir du {pd.Timestamp(du):%d/%m/%Y}.")
+    if e["versions"]:
+        st.dataframe(R.table_versions(e, sites), width="stretch", hide_index=True,
+                     column_config={c: st.column_config.DateColumn(format="DD/MM/YYYY") for c in ("Du", "Au")})
+
+
 with t_ant:
     section_title("RÉPARTITION DES RÉGIONS, DÉPARTEMENTS ET ARRONDISSEMENTS")
     if e["meta"].get("zones_validees"):
@@ -345,6 +389,8 @@ with t_ant:
             sur = st.checkbox("Je confirme la suppression", key=f"org_a_sup_{cle}")
             if st.button("Supprimer l'antenne", disabled=not (sur and edition), key=f"org_a_supb_{cle}"):
                 valider(O.supprimer_antenne(e, choix), f"Antenne {a['nom']} supprimée.")
+
+    publication()
 
     section_title("SITES DE CHAQUE ANTENNE")
     par_ant = sites.drop(columns=["Antenne proposée", "Distance au centre antenne (km)"], errors="ignore")
@@ -510,8 +556,10 @@ with t_coord:
 
 # ============================================================================= ANCIENNE ORGANISATION
 def ancienne_organisation():
-    st.info("Organisation précédente (16 équipes, 9 antennes), conservée pour mémoire. La vue d'ensemble, les alertes, l'organigramme et le parc automobile "
-            "s'appuient encore sur elle.")
+    active = R.version_a(e)
+    st.info("Organisation du classeur (16 équipes, 9 antennes), conservée pour mémoire. "
+            + ("Les autres pages ne l'utilisent plus." if active and active["source"] == R.COMPOSEE else
+               "Les autres pages s'appuient sur elle jusqu'à la publication de la nouvelle organisation (onglet « Antennes et zones »)."))
     if eq is None or eq.empty:
         st.warning("Feuille « Données - Équipes » introuvable ou vide.")
         return

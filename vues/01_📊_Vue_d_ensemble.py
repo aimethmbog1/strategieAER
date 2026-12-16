@@ -52,6 +52,8 @@ tab_general, tab_carte, tab_rh, tab_auto, tab_revolving, tab_projets, tab_compte
     "🤖 Agent conseil",
 ])
 
+N_EQ = len(data.grid)
+
 # =====================================================================
 # Onglet 1 — contenu historique de la page (inchangé) : KPI parc solaire +
 # RH (issus directement du classeur AER), grille des 16 équipes, plan
@@ -72,7 +74,7 @@ with tab_general:
     st.write("")
 
     # --- KPI — Ressources humaines terrain ---
-    section_title("VUE D'ENSEMBLE — DÉPLOIEMENT DU PERSONNEL TERRAIN (16 équipes)")
+    section_title(f"VUE D'ENSEMBLE — DÉPLOIEMENT DU PERSONNEL TERRAIN ({N_EQ} équipes)")
     kr = data.kpis_rh
     manque_ing = str(kr.get("MANQUE INGÉNIEURS", "—"))
     manque_tc = str(kr.get("MANQUE TECH. / CHAUFF.", "—"))
@@ -92,7 +94,7 @@ with tab_general:
     col_grid, col_donut = st.columns([2.1, 1])
 
     with col_grid:
-        section_title("STATUT DES 16 ÉQUIPES")
+        section_title(f"STATUT DES {N_EQ} ÉQUIPES")
         grid = data.grid.copy()
         if not grid.empty:
             role_cols = [c for c in grid.columns if c not in ("Équipe (antenne — zone)", "Statut équipe")]
@@ -132,7 +134,7 @@ with tab_general:
                 textinfo="label+percent", sort=False,
             )])
             fig = plotly_base_layout(fig, height=300, legend=False)
-            fig.update_layout(title="16 équipes")
+            fig.update_layout(title=f"{N_EQ} équipes")
             st.plotly_chart(fig, width="stretch")
             for label, val in counts.items():
                 st.markdown(f"{status_badge(label)} &nbsp; **{int(val)}** équipe(s)", unsafe_allow_html=True)
@@ -170,7 +172,7 @@ with tab_general:
         st.subheader("Manques par antenne, par profil")
         rh = data.rh_table
         if rh is not None and not rh.empty:
-            rh2 = rh[rh.iloc[:, 0] != "TOTAL (9 antennes / 16 équipes)"]
+            rh2 = rh[~rh.iloc[:, 0].astype(str).str.startswith("TOTAL")]
             fig = go.Figure()
             for col, color in zip(["Ingénieur manquant", "Technicien manquant", "Chauffeur manquant"],
                                    [RED, AMBER, BLUE]):
@@ -267,7 +269,7 @@ with tab_carte:
 with tab_rh:
     section_title("RH TERRAIN — DÉTAIL PAR POSTE-TYPE")
     st.caption(
-        "Reprend exactement le calcul de la page « Équipes terrain » (16 équipes × 4 postes-types : "
+        f"Reprend exactement le calcul de la page « Équipes terrain » ({N_EQ} équipes × 4 postes-types : "
         "Ingénieur, Technicien 1, Technicien 2, Chauffeur) — un angle plus fin, mais jamais contradictoire "
         "avec les KPI globaux du classeur affichés dans l'onglet « Vue d'ensemble ». Reflète les mouvements "
         "de personnel appliqués cette session depuis la page « Organigramme »."
@@ -302,7 +304,7 @@ with tab_rh:
         unassigned = unassigned_effectif
         n_unassigned = 0 if unassigned is None else len(unassigned)
         kpi_row([
-            ("Postes-types suivis (16 équipes × 4)", str(total), None),
+            (f"Postes-types suivis ({N_EQ} équipes × 4)", str(total), None),
             ("Personnel additionnel (hors profil-type)", str(len(extra)), None),
             ("Personnel non affecté à une équipe", str(n_unassigned), None),
         ])

@@ -3,6 +3,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
+from utils.qualite import bandeau
 from utils.data import NAVY, BLUE, GOLD, CATEGORICAL
 from utils.loader import get_data
 from utils.export_sites import classement_standard, classeur_sites
@@ -18,6 +19,7 @@ if data is None:
     st.stop()
 
 st.title("🛰️ Parc solaire — 499 sites")
+bandeau("sites", "effectif")
 st.caption("État de fonctionnement des centrales, synthèse de la maintenance (le détail est dans la GMAO) et "
            "dimensionnement des équipes. Pour la carte interactive, ouvrez **« Carte d'électrification »**.")
 
@@ -127,8 +129,10 @@ if det is not None and not det.empty:
     c3, c4 = st.columns(2)
     with c3:
         fig = go.Figure()
-        for col, color in zip(["Chef + admin", "Ingénieurs techniques", "Agents communautaires"],
-                               [NAVY, BLUE, GOLD]):
+        for col, color in zip(["Chef + admin", "Ingénieurs techniques", "Techniciens", "Chauffeurs", "Agents communautaires"],
+                               [NAVY, BLUE, GOLD, CATEGORICAL[3], GOLD]):
+            if col not in det.columns:  # les fonctions diffèrent entre le classeur et l'organisation publiée
+                continue
             fig.add_bar(name=col, x=det["Antenne"], y=det[col], marker_color=color)
         fig.update_layout(barmode="stack")
         fig = plotly_base_layout(fig)

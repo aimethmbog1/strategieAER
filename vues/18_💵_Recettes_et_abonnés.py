@@ -4,6 +4,7 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
+from utils.qualite import bandeau
 from utils.tableau import tableau
 from utils.data import NAVY, GOLD
 from utils.loader import get_data
@@ -31,6 +32,7 @@ def _fcfa(x):
 
 
 st.title("💵 Recettes et abonnés")
+bandeau("realisation")
 st.caption("Importez les états de vente (système Holley ou future application de vente de l'AER). L'application "
            "calcule les recettes, l'énergie vendue, les compteurs actifs et le taux de réalisation par rapport au "
            "potentiel — indicateurs au cœur des échanges avec les organes de contrôle.")

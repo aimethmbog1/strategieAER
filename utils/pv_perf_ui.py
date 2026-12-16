@@ -162,6 +162,11 @@ def referentiel_sites() -> pd.DataFrame:
     fichiers CSV du dossier data/ pour les centrales absentes du classeur."""
     octets = _octets_classeur()
     x = _sites_du_classeur(octets) if octets else pd.DataFrame(columns=COLS_REF)
+    from .loader import antennes_publiees, sites_en_vigueur
+    x, sv = antennes_publiees(x, "antenne", phase="phase", numero="numero"), sites_en_vigueur()
+    if sv is not None and len(x):
+        d = dict(zip(sv["Phase"].astype(str) + "|" + sv["N°"].map("{:g}".format), sv["Distance au centre antenne (km)"]))
+        x["distance_km"] = (x["phase"].astype(str) + "|" + pd.to_numeric(x["numero"], errors="coerce").map("{:g}".format)).map(d)
     try:
         p = pd.read_csv(RACINE / "data" / "puissances_sites_aer.csv")
         s_ = pd.read_csv(RACINE / "data" / "sites_officiels_aer.csv")

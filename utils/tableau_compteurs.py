@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import io
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 import pandas as pd
@@ -400,3 +400,29 @@ def fiche_antenne(cl: Classeur, pl_sans_filtre: pd.DataFrame, plan: pd.DataFrame
         "Site": "Localité", "Compteurs (tous statuts)": "Compteurs", "Compteurs prévus": "Prévus",
         "Restant à poser (tous)": "Restant à poser"})
     return kpi, t
+
+
+# ----------------------------------------------------------------------------- organisation publiée
+def avec_antennes(cl: Classeur, reecrire) -> Classeur:
+    """Classeur où les antennes suivent l'organisation publiée. `reecrire(tableau, colonne, **clés)` rend le tableau tel quel si rien n'est publié.
+    Le plan d'action et les anomalies n'ont pas le numéro du site : ils le retrouvent par la localité, puis par le nom du site et la région, ou par le compteur."""
+    sites = reecrire(cl.sites, "Antenne", phase="Phase", numero="N°")
+    if sites is cl.sites:
+        return cl
+    compteurs = reecrire(cl.compteurs, "Antenne", phase="Phase", numero="N° site")
+    par_localite = dict(zip(sites["Localité"], sites["Antenne"]))
+    nom_region = sites["Site"].astype(str) + "|" + sites["Région"].astype(str)
+    unique = ~nom_region.duplicated(keep=False)
+    par_nom = dict(zip(nom_region[unique], sites.loc[unique, "Antenne"]))
+    plan, detail = cl.plan.copy(), cl.controles_detail.copy()
+    if not plan.empty:
+        ancienne = plan["Antenne"].copy()
+        neuve = plan["Localité / adresse saisie"].map(par_localite).fillna(
+            (plan["Site concerné ou proposé"].astype(str) + "|" + plan["Région"].astype(str)).map(par_nom))
+        plan["Antenne"] = neuve.where(ancienne.astype(str).str.strip() != "").fillna(ancienne)
+        suit = plan["Responsable"] == ancienne  # responsable par défaut : l'antenne du site
+        plan["Responsable"] = plan["Responsable"].where(~suit, plan["Antenne"])
+    if not detail.empty:
+        neuve = detail["Localité rattachée"].map(par_localite).fillna(detail["N° compteur"].map(dict(zip(compteurs["N° compteur"], compteurs["Antenne"]))))
+        detail["Antenne"] = neuve.where(detail["Antenne"].astype(str).str.strip() != "—").fillna(detail["Antenne"])
+    return replace(cl, sites=sites, compteurs=compteurs, plan=plan, controles_detail=detail)

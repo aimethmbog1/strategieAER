@@ -1,6 +1,7 @@
 import plotly.express as px
 import streamlit as st
 
+from utils.qualite import bandeau
 from utils.tableau import decrire, tableau
 from utils.data import NAVY, BLUE, GOLD, CATEGORICAL
 from utils.loader import get_data
@@ -24,6 +25,7 @@ if data is None:
     st.stop()
 
 st.title("💼 Masse salariale")
+bandeau("paie")
 st.caption("Calcul conforme au Statut du personnel de l'AER (CA du 22 janvier 2020) : grille des salaires, "
            "indemnités et primes par catégorie et par palier, retenues légales (CNPS, CFC, IRPP, CAC, RAV, TDL) "
            "et charges patronales. Le registre de paie vit en session : exportez-le pour le conserver.")
