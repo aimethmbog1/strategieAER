@@ -62,7 +62,8 @@ syn, postes, besoins, personnel = O.synthese_antennes(e, sites), O.table_postes(
 rattachement = O.rattacher(sites, e["zones"])
 t_bord, t_neuf, t_liste, t_ant, t_eq, t_aff, t_coord, t_anc = st.tabs([
     "📊 Tableau de bord", "➕ Nouveau personnel", "📋 Liste du personnel", "📍 Antennes et zones", "👷 Équipes", "🔗 Affectations",
-    "🏛️ Coordination et support", "🗂️ Ancienne organisation"])
+    "🏛️ Coordination et support", "🗂️ Ancienne organisation"],
+    key="org_onglet", on_change="rerun")  # onglet suivi : sans cela, la première action ramenait au tableau de bord
 
 # ============================================================================= TABLEAU DE BORD
 with t_bord:
@@ -181,32 +182,68 @@ with t_liste:
                 tri=["Nom", "Prénom", "Profil", "Affectation"], classement="nom, puis prénom", unite="agent(s)",
                 config={"Affectation": st.column_config.TextColumn(width="medium")})
     else:
+        # --- fiche d'un agent : les postes proposés suivent le profil choisi
+        with st.container(border=True):
+            st.markdown("**Modifier un agent : profil, fonction et affectation**")
+            ids_f = sorted(e["personnel"], key=lambda i: cle_alpha(nom_agent(i)))
+            qui_f = st.selectbox("Agent", ids_f, index=None, key=f"org_i_qui_{V}", placeholder="Tapez un nom…",
+                                 format_func=lambda i: f"{nom_agent(i)} — {e['personnel'][i]['profil']} ({i})")
+            if qui_f:
+                ag, actuel = e["personnel"][qui_f], O.poste_de(e, qui_f)
+                c1, c2, c3 = st.columns([1, 1.2, 1.8])
+                i_pro = c1.selectbox("Profil", O.PROFILS, O.PROFILS.index(ag["profil"]), key=f"org_i_pro_{qui_f}_{V}", disabled=not edition)
+                i_fon = c2.text_input("Fonction", ag["fonction"], key=f"org_i_fon_{qui_f}_{V}", disabled=not edition)
+                ouverts = O.tous_les_postes(e, i_pro) if i_pro in O.TERRAIN + [O.CHEF] and ag["statut"] == "Actif" else {}
+                tenus = {lib: O.titulaire(e, x.get("equipe", ""), x.get("poste", ""), x.get("antenne", "") if not x.get("equipe") else "") for lib, x in ouverts.items()}
+                opts = [""] + sorted(ouverts, key=lambda lib: bool(tenus[lib]) and tenus[lib] != qui_f)  # postes libres d'abord
+                sans = "Non affecté" if ouverts else "Agent inactif : aucun poste" if ag["statut"] != "Actif" else "Profil à préciser : aucun poste" \
+                    if i_pro == O.A_PRECISER else "Coordination et support (sans antenne)"
+                i_aff = c3.selectbox("Affectation", opts, opts.index(actuel) if actuel in opts else 0, key=f"org_i_aff_{qui_f}_{i_pro}_{V}",
+                                     disabled=not (edition and ouverts), format_func=lambda x: sans if not x else x + (
+                                         f" — tenu par {nom_agent(tenus[x])}" if tenus[x] and tenus[x] != qui_f else ""))
+                if actuel and i_aff != actuel:
+                    st.caption(f"Poste actuel : {actuel}. Il deviendra vacant.")
+                if i_aff and tenus[i_aff] not in ("", qui_f):
+                    st.warning(f"Ce poste est tenu par **{nom_agent(tenus[i_aff])}**, qui se retrouvera sans affectation si vous enregistrez.")
+                if st.button("💾 Enregistrer cet agent", type="primary", key=f"org_i_ok_{qui_f}_{V}", disabled=not edition or (
+                        i_pro == ag["profil"] and " ".join(i_fon.split()) == ag["fonction"] and i_aff == actuel)):
+                    n, err, liberes = O.modifier_agents(e, {qui_f: {**ag, "profil": i_pro, "fonction": i_fon, "affectation": ouverts.get(i_aff, {})}}, remplacer=True)
+                    erreurs(err) if err else valider(n, f"{nom_agent(qui_f)} mis à jour : {i_pro}, {i_aff or sans.lower()}."
+                                                     + (f" Sans affectation désormais : {', '.join(liberes)}." if liberes else ""))
+
+        st.markdown("**Modifier plusieurs agents dans le tableau**")
         c1, c2, c3 = st.columns(3)
         m_pro = c1.multiselect("Profil", [p for p in O.PROFILS if (lst["Profil"] == p).any()], key=f"org_l_pro_{V}")
         m_sit = c2.multiselect("Situation", sorted(lst["Situation"].unique()), key=f"org_l_sit_{V}")
         m_q = cle_alpha(c3.text_input("Rechercher un agent", key=f"org_l_q_{V}"))
         vue = lst[(lst["Profil"].isin(m_pro) if m_pro else True) & (lst["Situation"].isin(m_sit) if m_sit else True)
                   & (lst["Nom"] + " " + lst["Prénom"] + " " + lst["Fonction"] + " " + lst["N°"]).map(cle_alpha).str.contains(m_q, regex=False)]
-        st.caption(f"{len(vue)} agent(s). Cliquez dans une case pour la modifier : le **profil** se choisit dans une liste. Enregistrez avant de changer de filtre.")
+        st.caption(f"{len(vue)} agent(s). Double-cliquez dans une case pour la modifier : le **profil** et l'**affectation** se choisissent dans une liste. Enregistrez avant de changer de filtre.")
         EDITABLES = {"Nom": "nom", "Prénom": "prenom", "Profil": "profil", "Fonction": "fonction", "Matricule": "matricule", "Statut": "statut", "Observations": "observations"}
+        SANS_POSTE, postes_l = ["Non affecté", "Coordination et support"], O.tous_les_postes(e)
         with st.form(f"org_l_form_{V}", border=False):
-            avant = vue[["N°", "Nom", "Prénom", "Profil", "Affectation", "Fonction", "Matricule", "Statut", "Observations"]].reset_index(drop=True)
+            avant = vue[["N°", "Nom", "Prénom", "Profil", "Fonction", "Affectation", "Matricule", "Statut", "Observations"]].reset_index(drop=True)
             apres = st.data_editor(avant, hide_index=True, width="stretch", height=520, key=f"org_l_ed_{V}_{'|'.join(m_pro + m_sit)}_{m_q}",
-                                   disabled=["N°", "Affectation"] if edition else True, column_config={
+                                   disabled=["N°"] if edition else True, column_config={
                                        "Profil": st.column_config.SelectboxColumn("Profil ✏️", options=O.PROFILS, required=True, width="medium"),
                                        "Statut": st.column_config.SelectboxColumn(options=["Actif", "Inactif"], required=True,
                                                                                   help="Inactif : départ, détachement… L'agent reste dans la liste mais ne peut plus être affecté."),
-                                       "Nom": st.column_config.TextColumn(required=True), "Affectation": st.column_config.TextColumn("Affectation actuelle", width="medium")})
+                                       "Nom": st.column_config.TextColumn(required=True), "Affectation": st.column_config.SelectboxColumn("Affectation ✏️", options=SANS_POSTE + list(postes_l), required=True, width="large",
+                                                                                       help="Le poste doit correspondre au profil de l'agent et être libre.")})
             if st.form_submit_button("💾 Enregistrer les modifications", type="primary", disabled=not edition):
                 a_, b_ = avant.fillna("").astype(str), apres.fillna("").astype(str)
                 change = {b_.at[i, "N°"]: {c: b_.at[i, col] for col, c in EDITABLES.items()} for i in b_.index if not a_.loc[i].equals(b_.loc[i])}
+                for i in b_.index:
+                    if a_.at[i, "Affectation"] != b_.at[i, "Affectation"]:
+                        change[b_.at[i, "N°"]]["affectation"] = postes_l.get(b_.at[i, "Affectation"], {})
                 if not change:
                     st.info("Aucune modification à enregistrer.")
                 else:
                     n, err, liberes = O.modifier_agents(e, change)
                     erreurs(err) if err else valider(n, f"{len(change)} agent(s) mis à jour." + (
                         f" Poste libéré, car il ne correspond plus au profil ou au statut : {', '.join(liberes)}." if liberes else ""))
-        st.caption("Si le nouveau profil ne correspond plus au poste occupé, l'agent quitte ce poste et redevient disponible.")
+        st.caption("Si le nouveau profil ne correspond plus au poste occupé, l'agent quitte ce poste et redevient disponible. Pour échanger deux agents, "
+                   "changez leurs deux lignes puis enregistrez une seule fois.")
     with st.expander("🗑️ Supprimer définitivement un agent (doublon ou erreur de saisie)"):
         st.caption("Pour un départ, préférez le statut « Inactif », qui garde la trace de l'agent.")
         ids = sorted(e["personnel"], key=lambda i: cle_alpha(nom_agent(i)))

@@ -69,6 +69,26 @@ def test_modifier_plusieurs_profils_tout_ou_rien(e):
     assert err and n is d
 
 
+def test_modifier_l_affectation(e):
+    a, b, t = _id(e, "DJAWOE"), _id(e, "ABBA Ilyassa"), _id(e, "WABILA")
+    fiche = lambda i, aff, **x: {**e["personnel"][i], "affectation": aff, **x}  # noqa: E731
+    p1, p2 = {"equipe": "E-01", "poste": "Ingénieur"}, {"equipe": "E-02", "poste": "Ingénieur"}
+    assert len(O.tous_les_postes(e)) == 64 and len(O.tous_les_postes(e, "Technicien")) == 28 and not O.tous_les_postes(e, "Cadre")
+    d, err, _ = O.modifier_agents(e, {a: fiche(a, p1), b: fiche(b, p2)})
+    assert not err and O.titulaire(d, "E-01", "Ingénieur") == a
+    x, err, _ = O.modifier_agents(d, {a: fiche(a, p2), b: fiche(b, p1)})  # échange
+    assert not err and O.titulaire(x, "E-01", "Ingénieur") == b and O.titulaire(x, "E-02", "Ingénieur") == a
+    assert O.modifier_agents(d, {a: fiche(a, p2)})[1]  # occupé : refusé
+    x, err, lib = O.modifier_agents(d, {a: fiche(a, p2)}, remplacer=True)
+    assert not err and lib == [O.nom_complet(e["personnel"][b])] and not O.titulaire(x, "E-01", "Ingénieur")
+    assert O.modifier_agents(d, {a: fiche(a, p1), b: fiche(b, p1)}, remplacer=True)[1]  # deux agents pour un poste
+    assert O.modifier_agents(d, {t: fiche(t, p1)}, remplacer=True)[1]  # profil incompatible
+    x, err, _ = O.modifier_agents(d, {t: fiche(t, {"equipe": "E-03", "poste": "Ingénieur"}, profil="Ingénieur")})
+    assert not err and x["affectations"][t]["equipe"] == "E-03"  # profil et poste changés ensemble
+    x, err, lib = O.modifier_agents(d, {a: fiche(a, {})})
+    assert not err and a not in x["affectations"] and not lib
+
+
 def test_depart_huit_antennes_quatorze_equipes_499_sites(e, data):
     assert len(e["antennes"]) == 8 and len(e["equipes"]) == 14 and len(e["personnel"]) == 63 and not e["affectations"]
     s = O.synthese_antennes(e, data.sites)
@@ -232,6 +252,20 @@ def test_parcours_de_la_page(page, monkeypatch):
     _clic(at, "Enregistrer les modifications")
     e = _etat(at)
     assert e["personnel"][pid]["profil"] == O.CHEF and pid not in e["affectations"] and "Poste libéré" in at.success[0].value
+    # fiche individuelle : profil, fonction et affectation ensemble, en prenant le poste d'un autre
+    libre = O.libelle_poste(e, {"equipe": q, "poste": "Ingénieur"})
+    at.selectbox(key=f"org_i_qui_{v()}").set_value(pid).run()
+    at.selectbox(key=f"org_i_pro_{pid}_{v()}").set_value("Ingénieur").run()
+    at.text_input(key=f"org_i_fon_{pid}_{v()}").set_value("Chef d'équipe").run()
+    at.selectbox(key=f"org_i_aff_{pid}_Ingénieur_{v()}").set_value(libre).run()
+    _clic(at, "Enregistrer cet agent")
+    e = _etat(at)
+    assert e["affectations"][pid] == {"equipe": q, "poste": "Ingénieur"} and e["personnel"][pid]["fonction"] == "Chef d'équipe"
+    # tableau : l'affectation se change aussi, « Non affecté » libère le poste
+    t = O.table_personnel(e)
+    at.session_state[f"org_l_ed_{v()}__"] = {"edited_rows": {int(t.index[t["N°"] == pid][0]): {"Affectation": "Non affecté"}}, "added_rows": [], "deleted_rows": []}
+    _clic(at, "Enregistrer les modifications")
+    assert pid not in _etat(at)["affectations"]
     at.text_input(key=f"org_a_nom_+_{v()}").set_value("Littoral")
     _clic(at, "Créer l'antenne")
     e = _etat(at)

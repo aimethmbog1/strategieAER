@@ -226,13 +226,22 @@ def placer_equipes(e: dict, nombres: dict[str, int]) -> dict:
 def poste_de(e: dict, pid: str) -> str:
     """Poste occupé, en clair (vide si aucun)."""
     a = e["affectations"].get(pid)
-    if not a:
-        return ""
+    return libelle_poste(e, a) if a else ""
+
+
+def libelle_poste(e: dict, a: dict) -> str:
     if a.get("equipe"):
         q = e["equipes"].get(a["equipe"], {})
         ant = e["antennes"].get(q.get("antenne", ""), {}).get("nom", "sans antenne")
         return f"{a['poste']} — {q.get('nom', '?')} ({ant})"
     return f"{CHEF} — {e['antennes'].get(a.get('antenne'), {}).get('nom', '?')}"
+
+
+def tous_les_postes(e: dict, profil: str = "") -> dict[str, dict]:
+    """Libellé → poste {"equipe", "poste"} ou {"antenne"}, chefs puis équipes ; limité aux postes ouverts à `profil` s'il est donné."""
+    l = [{"antenne": i} for i in e["antennes"]] if profil in ("", CHEF) else []
+    l += [{"equipe": i, "poste": x} for i in e["equipes"] for x, pr in POSTES.items() if profil in ("", pr)]
+    return {libelle_poste(e, a): a for a in l}
 
 
 def titulaire(e: dict, equipe: str = "", poste: str = "", antenne: str = "") -> str:
@@ -345,18 +354,38 @@ def enregistrer_agent(e: dict, champs: dict, pid: str = "") -> tuple[dict, str, 
     return n, pid, []
 
 
-def modifier_agents(e: dict, lignes: dict[str, dict]) -> tuple[dict, list[str], list[str]]:
-    """Enregistre plusieurs fiches d'un coup {n°: champs} : tout ou rien. Renvoie (état, erreurs, agents dont le poste a été libéré)."""
-    n, err = e, []
+def modifier_agents(e: dict, lignes: dict[str, dict], remplacer: bool = False) -> tuple[dict, list[str], list[str]]:
+    """Enregistre plusieurs fiches d'un coup {n°: champs} : tout ou rien. Renvoie (état, erreurs, agents dont le poste a été libéré).
+
+    `affectation` peut figurer parmi les champs : un poste, ou {} pour n'en avoir aucun ; absente, le poste est gardé s'il reste compatible.
+    Un poste occupé par quelqu'un qui ne le quitte pas dans le même enregistrement est refusé, sauf si `remplacer`."""
+    n, err, cibles = e, [], {}
     for pid, champs in lignes.items():
         if pid not in n["personnel"]:
             err.append(f"{pid} n'existe plus : rechargez la page.")
             continue
-        n, _, x = enregistrer_agent(n, champs, pid)
+        if "affectation" in champs:
+            cibles[pid] = champs["affectation"] or {}
+        n, _, x = enregistrer_agent(n, {c: v for c, v in champs.items() if c != "affectation"}, pid)
         err += [f"{pid} — {m}" for m in x]
     if err:
         return e, err, []
-    return n, [], [nom_complet(n["personnel"][i]) for i in e["affectations"] if i not in n["affectations"]]
+    n = copy.deepcopy(n)
+    for pid in cibles:  # tous quittent leur poste avant d'en prendre un : deux agents peuvent donc échanger leurs places
+        n["affectations"].pop(pid, None)
+    for pid, a in cibles.items():
+        if not a:
+            continue
+        nom, lib = nom_complet(n["personnel"][pid]), libelle_poste(n, a)
+        t = titulaire(n, a.get("equipe", ""), a.get("poste", ""), "" if a.get("equipe") else a.get("antenne", ""))
+        if t and (t in cibles or not remplacer):
+            err.append(f"{nom} : le poste « {lib} » est déjà tenu par {nom_complet(n['personnel'][t])}.")
+            continue
+        n, x = affecter(n, [{"pid": pid, **a}])
+        err += x
+    if err:
+        return e, err, []
+    return n, [], [nom_complet(n["personnel"][i]) for i in e["affectations"] if i not in n["affectations"] and cibles.get(i) != {}]
 
 
 def supprimer_agent(e: dict, pid: str) -> dict:
