@@ -14,7 +14,7 @@ st.set_page_config(page_title="Explorateur de la base — AER", page_icon=PAGE_I
 inject_base_style()
 require_role({"admin", "direction", "sdmse"}, "l'explorateur de la base")
 
-REGISTRES_PAIE = {"paie_registre", "recr_profils"}  # données nominatives de rémunération
+REGISTRES_PAIE = {"paie_registre", "recr_profils", "charges_personnel"}  # données nominatives de rémunération
 REGISTRES_FICHIERS = {"classeur_principal", "compteurs_lots", "pv_perf_archives"}  # contenu = fichiers déposés
 
 st.title("🗄️ Explorateur de la base")

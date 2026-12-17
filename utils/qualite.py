@@ -51,6 +51,9 @@ CATALOGUE = {
              "Calcul théorique, à rapprocher des bulletins réels."),
     "budget": ("Budget et exécution", MESURE, "16_", [("budget_register", "data/budget_sdmse_2027.csv")], "Montants saisis dans le suivi budgétaire.",
                "Saisie interne, non rapprochée des engagements officiels."),
+    "charges": ("Charges d'exploitation", ESTIME, "55_", [("charges_personnel", ""), ("charges_missions", ""), ("charges_carburant", ""), ("charges_marches", ""), ("charges_autres", "")],
+                "Dépenses saisies par année ; personnel chiffré par le barème de paie. Les années futures sont une projection.",
+                "Ne contient que ce qui est saisi, non rapproché de la comptabilité. Le barème de paie actuel est appliqué aussi aux années passées."),
     "maintenance": ("Défauts et état des centrales", MESURE, "23_", [JOURNAUX, ("gmao_statuts", "data/gmao_journaux.xlsx"), ("gmao_bi", "")],
                     "Journaux de maintenance et bons d'intervention.", "Ne compte que ce qui est déclaré : un site sans déclaration peut être en panne."),
 }

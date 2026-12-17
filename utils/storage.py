@@ -53,6 +53,11 @@ REGISTRES = {
     "paie_registre": "Masse salariale — registre de paie",
     "recr_profils": "Masse salariale — profils de recrutement",
     "budget_register": "Suivi budgétaire",
+    "charges_personnel": "Charges d'exploitation — personnel (données de rémunération)",
+    "charges_missions": "Charges d'exploitation — missions",
+    "charges_carburant": "Charges d'exploitation — carburant",
+    "charges_marches": "Charges d'exploitation — marchés et bons de commande",
+    "charges_autres": "Charges d'exploitation — autres charges",
     "supervision_mesures": "Supervision des centrales — mesures importées",
     "ventes_register": "Recettes — ventes importées",
     "plaidoyer_textes": "Dossier de plaidoyer — textes",
@@ -261,8 +266,10 @@ def visite_courante() -> int:
     return int(st.session_state.get("_visite", 0))
 
 
-def nouvelle_visite() -> None:
+def nouvelle_visite(page_changee: bool = False) -> None:
     st.session_state["_visite"] = visite_courante() + 1
+    if page_changee:
+        st.session_state["_page_ouverte"] = st.session_state.get("_page_ouverte", 0) + 1
 
 
 def enregistrer(nom: str, df: pd.DataFrame, detail: str = "", version_attendue=_LIBRE) -> bool:
@@ -430,7 +437,7 @@ def _recharger(nom: str, defaut_factory) -> bool:
     # Le registre est retiré d'abord et reposé en dernier : si un clic interrompt le script entre les deux, il est simplement relu.
     # Il n'est donc jamais présent sans sa version, qui protège des modifications simultanées.
     st.session_state.pop(nom, None)
-    for k in (f"_conflit_{nom}", f"_en_attente_{nom}"):
+    for k in (f"_editeur_{nom}", f"_conflit_{nom}", f"_en_attente_{nom}"):
         st.session_state.pop(k, None)
     st.session_state[f"_empreinte_{nom}"] = _empreinte(df)
     st.session_state[f"_version_{nom}"] = version
@@ -470,6 +477,11 @@ def session_ou_stockage(nom: str, defaut_factory):
     if nom not in st.session_state:
         _recharger(nom, defaut_factory)
         return st.session_state[nom]
+    # Retour sur une page dont l'éditeur a enregistré : l'éditeur repart à neuf, il doit donc partir de ce qui a été enregistré.
+    edite = st.session_state.get(f"_editeur_{nom}")
+    if edite and edite[0] != st.session_state.get("_page_ouverte", 0):
+        st.session_state.pop(f"_editeur_{nom}")
+        st.session_state[nom] = edite[1]
     if st.session_state.get(f"_vu_{nom}") != visite_courante():
         st.session_state[f"_vu_{nom}"] = visite_courante()
         base = versions().get(nom)
@@ -535,6 +547,7 @@ def enregistrer_si_change(nom: str, df: pd.DataFrame) -> None:
         return
     if enregistrer(nom, df, version_attendue=_version_attendue(nom)):
         st.session_state[f"_empreinte_{nom}"] = e
+        st.session_state[f"_editeur_{nom}"] = (st.session_state.get("_page_ouverte", 0), df)
     elif st.session_state.get(f"_conflit_{nom}"):
         st.session_state[f"_en_attente_{nom}"] = df
         st.error(f"⚠️ Enregistrement refusé : **{_libelle(nom)}** a été modifié par quelqu'un d'autre depuis "

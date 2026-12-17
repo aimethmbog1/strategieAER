@@ -81,6 +81,7 @@ MENU = {
         P("9_", "Suivi de projets", "📌"),
         P("7_", "Fonds revolving", "💰"),
         P("16_", "Suivi budgétaire", "📒"),
+        P("55_", "Simulateur des charges d'exploitation", "🧮") if (auth_desactivee() or r in ROLES_PAIE | {"sdmse"}) else None,
     ],
     "Ressources": [
         P("3_", "Personnel, antennes et équipes", "👷"),
@@ -111,7 +112,10 @@ except TypeError:  # versions sans le paramètre « expanded »
 _page = getattr(nav, "url_path", None) or getattr(nav, "title", "")
 if st.session_state.get("_page_courante") != _page:
     st.session_state["_page_courante"] = _page
-    nouvelle_visite()
+    nouvelle_visite(page_changee=True)
+    # Tableaux de réglages des simulateurs : en revenant sur la page, ils repartent des valeurs enregistrées, pas de l'ancienne copie.
+    for _k in [k for k in st.session_state if str(k).startswith(("_sim_hyp_base", "_sim_scen_base", "_sim_racc_an_", "_rh_normes_base", "_rh_plan_", "_ch_regles"))]:
+        del st.session_state[_k]
 if st.sidebar.button("🔄 Actualiser les données", key="_actualiser_donnees", width="stretch",
                      help="Relit dans la base ce que d'autres utilisateurs ont enregistré depuis l'ouverture de la page."):
     nouvelle_visite()
