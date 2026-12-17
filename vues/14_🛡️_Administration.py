@@ -70,7 +70,7 @@ if zone_protegee("Sauvegarde et restauration"):
                 if st.button("Restaurer cette sauvegarde", width="stretch", disabled=not (sur and (r_reg or r_dc))):
                     if man:
                         faits = sauvegarde.restaurer(f.getvalue(), r_reg, r_dc)
-                        st.success(f"{faits['registres']} registre(s) et {faits['tables']} table(s) du Data Center restaurés.")
+                        st.success(f"{faits['registres']} registre(s) et {faits['tables']} table(s) restaurés.")
                     else:
                         st.success(f"{len(restaurer(f))} registre(s) restauré(s).")
             except Exception as exc:  # noqa: BLE001

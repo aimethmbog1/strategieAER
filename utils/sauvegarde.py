@@ -70,6 +70,9 @@ def creer() -> bytes:
         for t in _tables_dc(cx):
             lignes = [{k: _valeur(v) for k, v in r.items()} for r in cx.execute(select(t)).mappings()]
             ajouter(f"data_center/{t.name}.json", json.dumps(lignes, ensure_ascii=False), type="table", nom=t.name, lignes=len(lignes))
+        from cible import base as cible
+        for nom, contenu in cible.exporter(cx).items():
+            ajouter(f"nouvelle_base/{nom}.json", contenu, type="cible", nom=nom, lignes=len(json.loads(contenu)))
         j = lire_journal(1_000_000)
         ajouter("journal.json", j.to_json(orient="records", force_ascii=False, date_format="iso"), type="journal", nom="journal", lignes=len(j))
         z.writestr("lecture.xlsx", _lecture(lisibles))
@@ -88,6 +91,7 @@ def examiner(contenu: bytes) -> dict:
         raise ValueError("ce fichier n'est pas une sauvegarde de l'application.") from exc
     if man.get("format") != FORMAT:
         raise ValueError(f"format de sauvegarde inconnu ({man.get('format')}).")
+    from cible import base as cible
     tables = {t.name for t in _dc().sorted_tables}
     for x in entrees:
         try:
@@ -96,13 +100,15 @@ def examiner(contenu: bytes) -> dict:
             raise ValueError(f"fichier manquant ou illisible dans l'archive : {x['chemin']}.") from exc
         if hashlib.sha256(b).hexdigest() != x["sha256"]:
             raise ValueError(f"le fichier {x['chemin']} a été modifié ou abîmé : rien n'a été restauré.")
+        if x["type"] == "cible" and x["nom"] not in {*cible.TABLES, "securite.journal"}:
+            raise ValueError(f"élément inconnu : {x['nom']}.")
         if x["type"] == "table" and x["nom"] not in tables or x["type"] == "registre" and not 0 < len(x["nom"]) <= NOM_MAX:
             raise ValueError(f"élément inconnu : {x['nom']}.")
     return man
 
 
 def contenu_lisible(man: dict) -> pd.DataFrame:
-    return pd.DataFrame([{"Élément": REGISTRES.get(x["nom"], x["nom"]), "Type": {"registre": "Registre", "table": "Data Center", "journal": "Journal (consultation)"}[x["type"]],
+    return pd.DataFrame([{"Élément": REGISTRES.get(x["nom"], x["nom"]), "Type": {"registre": "Registre", "table": "Data Center", "journal": "Journal (consultation)", "cible": "Nouvelle base"}[x["type"]],
                           "Enregistré le": x.get("maj", ""), "Par": x.get("auteur", ""), "Lignes": x.get("lignes")} for x in man["entrees"]])
 
 
@@ -113,8 +119,13 @@ def restaurer(contenu: bytes, registres: bool = True, data_center: bool = True) 
     man, z = examiner(contenu), zipfile.ZipFile(io.BytesIO(contenu))
     u, maj = utilisateur() or {}, datetime.now().isoformat(timespec="microseconds")
     faits = {"registres": 0, "tables": 0}
+    from cible import base as cible
+    nouvelle = {x["nom"]: z.read(x["chemin"]).decode("utf-8") for x in man["entrees"] if x["type"] == "cible"}
+    if registres and nouvelle and cible.disponible():
+        cible.migrer()
     with _eng().begin() as cx:
         if registres:
+            faits["tables"] += cible.importer(cx, nouvelle) if nouvelle else 0
             for x in (x for x in man["entrees"] if x["type"] == "registre"):
                 cx.execute(text("DELETE FROM aer_registres WHERE nom = :n"), {"n": x["nom"]})
                 cx.execute(text("INSERT INTO aer_registres (nom, contenu, maj, auteur) VALUES (:n, :c, :m, :a)"),
