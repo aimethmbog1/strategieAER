@@ -34,12 +34,11 @@ def _referentiel(data: AERData | None) -> AERData | None:
 
 def sites_en_vigueur():
     """Sites du classeur avec leur antenne en vigueur, pour les pages qui n'affichent pas le choix du classeur. None si indisponible."""
-    from .storage import charger_fichiers
+    from .fichiers import fichier_de_travail
     try:
         contenu = st.session_state.get("file_bytes")
         if contenu is None:
-            f = charger_fichiers("classeur_principal")
-            contenu = f[0]["contenu"] if f else DEFAULT_PATH.read_bytes()
+            contenu, _ = fichier_de_travail("classeur_principal")
         brut = load_workbook_data(contenu)
         data = _referentiel(brut)
         return None if data is brut else data.sites  # None : rien n'est publié, chaque page garde ses propres antennes

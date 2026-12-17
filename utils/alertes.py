@@ -17,7 +17,7 @@ from . import projets as PJ
 from . import revolving as RV
 from . import vehicules as VH
 from .auth import peut_voir_paie
-from .storage import charger
+from .storage import consulter
 
 GRAVITES = ["Critique", "Élevée", "Moyenne", "Information"]
 
@@ -88,7 +88,7 @@ def calculer_alertes(data, seuils: dict) -> pd.DataFrame:
 
     # --- Paie / recrutement (profils habilités uniquement)
     if peut_voir_paie():
-        pr = charger("paie_registre")
+        pr = consulter("paie_registre")
         if pr is not None and not pr.empty:
             dur = pd.to_numeric(pr.get("Intérim — durée (mois)"), errors="coerce").fillna(0)
             for _, r in pr[dur > 6].iterrows():
@@ -98,7 +98,7 @@ def calculer_alertes(data, seuils: dict) -> pd.DataFrame:
             if n_inc:
                 al.append(_a("Information", "Paie", f"{n_inc} agent(s)", "Catégorie non renseignée : agents hors calcul.",
                              "Compléter le registre de paie."))
-        rp = charger("recr_profils")
+        rp = consulter("recr_profils")
         if rp is not None and not rp.empty:
             from .paie import duree_essai_statutaire
             for _, r in rp.iterrows():
@@ -115,7 +115,7 @@ def calculer_alertes(data, seuils: dict) -> pd.DataFrame:
                                  "Préparer l'évaluation de fin d'essai et la confirmation (ajout des indemnités)."))
 
     # --- Supervision des centrales
-    sup = charger("supervision_mesures")
+    sup = consulter("supervision_mesures")
     if sup is not None and not sup.empty:
         sup["Date"] = pd.to_datetime(sup["Date"])
         ref = sup["Date"].max()

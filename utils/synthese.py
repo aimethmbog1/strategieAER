@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from .storage import charger
+from .storage import consulter
 
 RACINE = Path(__file__).resolve().parent.parent
 MOIS_ABR = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."]
@@ -96,7 +96,7 @@ def _gmao():
                   ("BI ouverts", nb(k["ouverts"]), f"{nb(k['en_retard'])} en retard"),
                   ("BI non affectés", nb(k["non_affectes"]), None),
                   ("BI clôturés", nb((bi["statut"] == "Clôturé").sum()), None)]
-        dj = charger("gmao_defauts")
+        dj = consulter("gmao_defauts")
         if dj is not None and len(dj):
             b.kpis.append(("Défauts (journaux)", nb(len(dj)), None))
     return f
@@ -161,7 +161,7 @@ def _revolving():
 
 def _budget():
     def f(b):
-        reg = charger("budget_register")
+        reg = consulter("budget_register")
         src = ""
         if reg is None or reg.empty:
             seed = RACINE / "data" / "budget_sdmse_2027.csv"
@@ -180,7 +180,7 @@ def _budget():
 def _recharges():
     def f(b):
         from .recharges import COLONNES_BASE, enrichir, lire_classeur_recharges, mois_complets
-        reg = charger("recharges_datacenter")
+        reg = consulter("recharges_datacenter")
         if reg is None or reg.empty:
             fic = RACINE / "data" / "recharges_datacenter.xlsx"
             if not fic.exists():
@@ -205,7 +205,7 @@ def _recharges():
 
 def _ventes():
     def f(b):
-        v = charger("ventes_register")
+        v = consulter("ventes_register")
         if v is None or v.empty:
             b.note = "Aucun état de vente importé."
             return
@@ -218,7 +218,7 @@ def _ventes():
 def _clients_inst():
     def f(b):
         from . import clients_inst as ci
-        op, fac, pay = (charger(n) for n in ("ci_operations", "ci_factures", "ci_paiements"))
+        op, fac, pay = (consulter(n) for n in ("ci_operations", "ci_factures", "ci_paiements"))
         if op is None or op.empty:
             b.note = "Aucune recharge de client institutionnel saisie."
             return
@@ -235,7 +235,7 @@ def _clients_inst():
 
 def _compteurs():
     def f(b):
-        lots = charger("compteurs_lots")
+        lots = consulter("compteurs_lots")
         from .compteurs import get_cached_dataframe
         df = None
         try:
@@ -254,7 +254,7 @@ def _compteurs():
 
 def _supervision():
     def f(b):
-        m = charger("supervision_mesures")
+        m = consulter("supervision_mesures")
         if m is None or m.empty:
             b.note = "Aucune mesure de supervision importée."
             return

@@ -17,7 +17,7 @@ from datetime import date, datetime
 import pandas as pd
 import streamlit as st
 
-from .storage import charger, enregistrer
+from .storage import _charger_versionne, charger, enregistrer
 
 REGISTRE = "parametres_pages"
 _COLS = ["page", "cle", "valeur", "maj"]
@@ -87,8 +87,17 @@ def memoriser(page: str, cle: str, val) -> None:
         return
     if not peut_modifier():
         return
-    t = t[~m]
-    t = pd.concat([t, pd.DataFrame([{"page": page, "cle": cle, "valeur": texte,
-                                     "maj": datetime.now().isoformat(timespec="seconds")}])], ignore_index=True)
+    ligne = pd.DataFrame([{"page": page, "cle": cle, "valeur": texte, "maj": datetime.now().isoformat(timespec="seconds")}])
+    # Le registre est commun à toutes les pages : on repart de la base et on n'y change que cette ligne, sinon la copie de cette
+    # session effacerait les réglages enregistrés entre-temps par d'autres. Nouvel essai si quelqu'un écrit au même instant.
+    for _ in range(4):
+        base, version, ok = _charger_versionne(REGISTRE)
+        if not ok:
+            base = t
+        elif base is None or base.empty:
+            base = pd.DataFrame(columns=_COLS)
+        t = pd.concat([base[~((base["page"] == page) & (base["cle"] == cle))], ligne], ignore_index=True)
+        if not ok or enregistrer(REGISTRE, t, f"réglage « {cle} » — page {page}", version_attendue=version):
+            break
+    st.session_state.pop(f"_conflit_{REGISTRE}", None)
     st.session_state[REGISTRE] = t
-    enregistrer(REGISTRE, t, f"réglage « {cle} » — page {page}")

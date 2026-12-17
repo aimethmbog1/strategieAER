@@ -114,15 +114,8 @@ def _octets_classeur() -> bytes | None:
     par défaut de l'application."""
     if st.session_state.get("file_bytes"):
         return st.session_state["file_bytes"]
-    try:
-        from .storage import charger_fichiers
-        f = charger_fichiers("classeur_principal")
-        if f:
-            return f[0]["contenu"]
-    except Exception:  # noqa: BLE001
-        pass
-    p = RACINE / "data.xlsx"
-    return p.read_bytes() if p.exists() else None
+    from .fichiers import fichier_de_travail
+    return fichier_de_travail("classeur_principal")[0]
 
 
 @st.cache_data(show_spinner=False, max_entries=4)

@@ -159,9 +159,13 @@ def moteur_description() -> str:
 
 def moteur_ephemere() -> bool:
     """Vrai sur Streamlit Community Cloud sans base externe (fichiers effacés au redémarrage)."""
+    return _url().startswith("sqlite") and en_ligne()
+
+
+def en_ligne() -> bool:
+    """Application hébergée (Streamlit Community Cloud), donc joignable par toute personne qui en connaît l'adresse."""
     import os
-    return _url().startswith("sqlite") and (os.environ.get("HOSTNAME", "").startswith("streamlit")
-                                            or Path("/mount/src").exists())
+    return os.environ.get("HOSTNAME", "").startswith("streamlit") or Path("/mount/src").exists()
 
 
 @st.cache_resource(show_spinner=False)
@@ -209,6 +213,26 @@ def _charger_versionne(nom: str) -> tuple[pd.DataFrame | None, str | None, bool]
 def charger(nom: str) -> pd.DataFrame | None:
     """Renvoie le registre enregistré, ou None s'il n'existe pas (ou si la base est injoignable)."""
     return _charger_versionne(nom)[0]
+
+
+@st.cache_data(show_spinner=False, max_entries=60)
+def _charger_memo(base: str, nom: str, version: str) -> pd.DataFrame:
+    df, _v, ok = _charger_versionne(nom)
+    if not ok or df is None:
+        raise LookupError(nom)  # un échec n'est pas mémorisé
+    return df
+
+
+def consulter(nom: str) -> pd.DataFrame | None:
+    """Comme `charger`, pour l'affichage seulement : le registre n'est relu dans la base que si sa version a changé.
+    À ne pas utiliser avant une écriture : la version est celle du début de la visite de page."""
+    v = versions().get(nom)
+    if not v:
+        return charger(nom)
+    try:
+        return _charger_memo(_url(), nom, v[0])
+    except LookupError:
+        return charger(nom)
 
 
 def versions() -> dict[str, tuple[str, str]]:

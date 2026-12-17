@@ -173,6 +173,36 @@ def require_role(roles: set[str], libelle: str = "cette page"):
         st.stop()
 
 
+def zone_protegee(libelle: str) -> bool:
+    """Faux, avec une demande de code, quand l'application est en ligne sans connexion : toute personne ayant l'adresse serait sinon administrateur.
+    Le code est le secret Streamlit ADMIN_CODE (12 caractères au moins). Avec la connexion active, ou en local, rien n'est demandé."""
+    from .storage import en_ligne
+    if not auth_desactivee() or not en_ligne() or st.session_state.get("_zone_ouverte"):
+        return True
+    code = os.environ.get("ADMIN_CODE", "")
+    if not code:
+        try:
+            code = str(st.secrets["ADMIN_CODE"])
+        except Exception:  # noqa: BLE001
+            code = ""
+    if len(code) < 12:
+        st.error(f"🔒 {libelle} : fermé. La connexion est désactivée, donc toute personne ayant l'adresse du site pourrait y accéder.")
+        st.markdown("Pour l'ouvrir : Streamlit Cloud → *Manage app* → *Settings* → *Secrets*, ajoutez une ligne `ADMIN_CODE = \"…\"` avec un code d'au moins "
+                    "12 caractères, en haut du texte, avant toute section entre crochets. Enregistrez, puis rechargez cette page.")
+        return False
+    with st.form("zone_protegee"):
+        saisi = st.text_input(f"🔒 {libelle} : code d'administration", type="password")
+        if st.form_submit_button("Ouvrir"):
+            if hmac.compare_digest(saisi.encode("utf-8"), code.encode("utf-8")):
+                st.session_state["_zone_ouverte"] = True
+                journaliser("Zone protégée ouverte", libelle)
+                st.rerun()
+            journaliser("Code d'administration refusé", libelle)
+            time.sleep(2)
+            st.error("Code incorrect.")
+    return False
+
+
 def _barre_utilisateur(u: dict):
     with st.sidebar:
         st.markdown(f"👤 **{u['nom']}**  \n<small>{ROLES.get(u['role'], u['role'])}</small>",

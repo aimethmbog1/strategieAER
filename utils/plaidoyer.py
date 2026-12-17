@@ -16,7 +16,7 @@ import pandas as pd
 
 from pathlib import Path
 
-from .storage import charger
+from .storage import consulter
 
 _SEED_BUDGET = Path(__file__).resolve().parent.parent / "data" / "budget_sdmse_2027.csv"
 UNITES_EN = {"sites": "sites", "kWc": "kWp", "antennes": "branches", "agents": "staff", "équipes": "teams",
@@ -27,7 +27,7 @@ UNITES_EN = {"sites": "sites", "kWc": "kWp", "antennes": "branches", "agents": "
 
 def budget_registre() -> pd.DataFrame | None:
     """Registre budgétaire enregistré, ou à défaut le budget initial 2027 de la SDMSE."""
-    bu = charger("budget_register")
+    bu = consulter("budget_register")
     if bu is None and _SEED_BUDGET.exists():
         bu = pd.read_csv(_SEED_BUDGET, dtype=str).fillna("")
         bu.insert(0, "Exercice", "2027")
@@ -116,7 +116,7 @@ def _indicateurs_recharges(add) -> None:
     Recharges Data Center, ou à défaut le classeur intégré à l'application)."""
     try:
         from .recharges import COLONNES_BASE, MOIS_LONGS, enrichir, lire_classeur_recharges, mois_complets
-        rc = charger("recharges_datacenter")
+        rc = consulter("recharges_datacenter")
         if rc is None or rc.empty:
             f = Path(__file__).resolve().parent.parent / "data" / "recharges_datacenter.xlsx"
             if not f.exists():
@@ -180,12 +180,12 @@ def indicateurs(data, inclure_paie: bool, references: pd.DataFrame) -> pd.DataFr
     for _, r in references.iterrows():
         add(r["Indicateur"], r["Indicator"], r["Valeur"], r["Unité"], r["Source"], str(r["Date"]), r["Statut"])
 
-    pj = charger("projets_register")
+    pj = consulter("projets_register")
     if pj is not None and not pj.empty:
         add("Projets suivis", "Projects monitored", len(pj), "projets", "Registre de suivi de projets", "", "Provisoire")
         add("Projets à relancer (planifiés / suspendus)", "Projects to relaunch (planned / suspended)",
             int(pj["Statut"].isin(["Planifié", "Suspendu"]).sum()), "projets", "Registre de suivi de projets", "", "Provisoire")
-    rv = charger("revolving_register")
+    rv = consulter("revolving_register")
     if rv is not None and not rv.empty:
         cout = pd.to_numeric(rv["Coût total du raccordement (FCFA)"], errors="coerce").fillna(0)
         init = pd.to_numeric(rv["Frais initial payé par le ménage (FCFA)"], errors="coerce").fillna(0)
@@ -194,7 +194,7 @@ def indicateurs(data, inclure_paie: bool, references: pd.DataFrame) -> pd.DataFr
         add("Dossiers du fonds revolving", "Revolving fund files", len(rv), "dossiers", "Registre du fonds revolving", "", "Provisoire")
         add("Taux de recouvrement du fonds revolving", "Revolving fund recovery rate",
             round(remb.sum() / du * 100, 1) if du else 0, "%", "Registre du fonds revolving", "", "Calculé")
-    sup = charger("supervision_mesures")
+    sup = consulter("supervision_mesures")
     if sup is not None and not sup.empty:
         sup["Date"] = pd.to_datetime(sup["Date"])
         ref = sup["Date"].max()
@@ -203,7 +203,7 @@ def indicateurs(data, inclure_paie: bool, references: pd.DataFrame) -> pd.DataFr
         add("Centrales silencieuses (> 2 jours)", "Silent mini-grids (> 2 days)", int(((ref - der).dt.days > 2).sum()), "centrales", "Imports de supervision", f"{ref:%d/%m/%Y}", "Calculé")
         add("Production supervisée", "Monitored generation", round(sup["Production (kWh)"].sum()), "kWh", "Imports de supervision",
             f"{sup['Date'].min():%d/%m/%Y} – {ref:%d/%m/%Y}", "Calculé")
-    ve = charger("ventes_register")
+    ve = consulter("ventes_register")
     if ve is not None and not ve.empty:
         ve["Date"] = pd.to_datetime(ve["Date"])
         fin = ve["Date"].max()
@@ -227,7 +227,7 @@ def indicateurs(data, inclure_paie: bool, references: pd.DataFrame) -> pd.DataFr
             "%", "Registre budgétaire", ex, "Provisoire")
     if inclure_paie:
         from .paie import calculer_masse, parametres_par_defaut
-        pr = charger("paie_registre")
+        pr = consulter("paie_registre")
         if pr is not None and not pr.empty:
             res, _ = calculer_masse(pr, parametres_par_defaut())
             if not res.empty:
