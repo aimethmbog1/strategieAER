@@ -258,8 +258,9 @@ def candidats(e: dict, profil: str, garder: str = "", deja_affectes: bool = Fals
     return sorted(ids, key=lambda i: cle_alpha(nom_complet(e["personnel"][i])))
 
 
-def affecter(e: dict, choix: list[dict]) -> tuple[dict, list[str]]:
-    """Applique des choix {"pid", "equipe"+"poste" ou "antenne"} ; pid vide = poste à libérer. Renvoie (état, erreurs) : tout ou rien."""
+def affecter(e: dict, choix: list[dict], changer_profil: bool = False) -> tuple[dict, list[str]]:
+    """Applique des choix {"pid", "equipe"+"poste" ou "antenne"} ; pid vide = poste à libérer. Renvoie (état, erreurs) : tout ou rien.
+    `changer_profil` : un agent d'un autre profil est accepté et prend celui du poste."""
     erreurs, vus = [], {}
     for c in choix:
         pid = c.get("pid") or ""
@@ -275,7 +276,7 @@ def affecter(e: dict, choix: list[dict]) -> tuple[dict, list[str]]:
         vus[pid] = True
         if p["statut"] != "Actif":
             erreurs.append(f"{nom_complet(p)} est inactif.")
-        if p["profil"] != attendu:
+        if p["profil"] != attendu and not changer_profil:
             erreurs.append(f"{nom_complet(p)} a le profil « {p['profil']} » : ce poste demande « {attendu} ».")
     if erreurs:
         return e, erreurs
@@ -287,12 +288,13 @@ def affecter(e: dict, choix: list[dict]) -> tuple[dict, list[str]]:
     for c in choix:
         if c.get("pid"):
             n["affectations"][c["pid"]] = {"equipe": c["equipe"], "poste": c["poste"]} if c.get("equipe") else {"antenne": c["antenne"]}
+            n["personnel"][c["pid"]]["profil"] = POSTES[c["poste"]] if c.get("equipe") else CHEF
     return n, []
 
 
-def proposer_affectations(e: dict) -> tuple[dict, pd.DataFrame]:
+def proposer_affectations(e: dict, antenne: str = "") -> tuple[dict, pd.DataFrame]:
     """Complète les postes vacants des équipes sans toucher aux postes occupés : d'abord les agents déjà dans la zone, puis les autres.
-    Les chefs d'antenne ne sont pas proposés : leur nomination est une décision."""
+    Les chefs d'antenne ne sont pas proposés : leur nomination est une décision. `antenne` : limite la proposition à ses équipes."""
     n, lignes = copy.deepcopy(e), []
     ids = {a["nom"]: i for i, a in n["antennes"].items()}
 
@@ -300,7 +302,7 @@ def proposer_affectations(e: dict) -> tuple[dict, pd.DataFrame]:
         o = re.sub(r"^(antenne|annexe|siege)", "", k(p.get("origine", "")))
         return ids.get(ORIGINES.get(o, ""), "")
 
-    ordre = sorted((i for i, q in n["equipes"].items() if q["antenne"]), key=lambda i: i)
+    ordre = sorted((i for i, q in n["equipes"].items() if q["antenne"] and antenne in ("", q["antenne"])), key=lambda i: i)
     for sur_place in (True, False):
         for poste, profil in POSTES.items():
             for q in ordre:

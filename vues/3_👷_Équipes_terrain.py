@@ -63,8 +63,8 @@ st.caption(f"{O.NB_EQUIPES} équipes de 4 agents : 1 ingénieur, 2 techniciens e
 NOMS = {i: a["nom"] for i, a in e["antennes"].items()}
 syn, postes, besoins, personnel = O.synthese_antennes(e, sites), O.table_postes(e), O.besoins_terrain(e), O.table_personnel(e)
 rattachement = O.rattacher(sites, e["zones"])
-t_bord, t_neuf, t_liste, t_ant, t_eq, t_aff, t_coord, t_anc = st.tabs([
-    "📊 Tableau de bord", "➕ Nouveau personnel", "📋 Liste du personnel", "📍 Antennes et zones", "👷 Équipes", "🔗 Affectations",
+t_bord, t_une, t_neuf, t_liste, t_ant, t_eq, t_aff, t_coord, t_anc = st.tabs([
+    "📊 Tableau de bord", "🎯 Affecter une antenne", "➕ Nouveau personnel", "📋 Liste du personnel", "📍 Antennes et zones", "👷 Équipes", "🔗 Tous les postes",
     "🏛️ Coordination et support", "🗂️ Ancienne organisation"],
     key="org_onglet", on_change="rerun")  # onglet suivi : sans cela, la première action ramenait au tableau de bord
 
@@ -142,6 +142,102 @@ with t_bord:
     st.download_button("📗 Dossier complet de l'organisation (Excel, 7 feuilles)", dossier,
                        f"AER_organisation_{pd.Timestamp.now(tz='Africa/Douala'):%Y-%m-%d}.xlsx", key="org_dossier", type="primary")
 
+# ============================================================================= AFFECTER UNE ANTENNE
+def panneau_antenne() -> None:
+    """Une antenne à la fois : ses équipes, puis tous ses postes, du chef d'antenne aux chauffeurs."""
+    if not e["antennes"]:
+        st.info("Créez d'abord une antenne (onglet « Antennes et zones »).")
+        return
+    avancement = postes.assign(ok=postes["État"] == "Pourvu").groupby("Antenne")["ok"].agg(["sum", "size"])
+    nb_eq = {i: sum(q["antenne"] == i for q in e["equipes"].values()) for i in NOMS}
+    f_ant = st.selectbox("Antenne à pourvoir", list(NOMS), key="org_f_ant",
+                         format_func=lambda i: f"{NOMS[i]} — {nb_eq[i]} équipe(s), {int(avancement.at[NOMS[i], 'sum'])} / {int(avancement.at[NOMS[i], 'size'])} postes pourvus")
+    equipes_a = [i for i, q in e["equipes"].items() if q["antenne"] == f_ant]
+    libres_eq = sum(not q["antenne"] for q in e["equipes"].values())
+
+    section_title(f"1. ÉQUIPES DE L'ANTENNE {NOMS[f_ant]}")
+    with st.form(f"org_une_eq_{f_ant}_{V}", border=False):
+        c1, c2, c3 = st.columns([1, 1.2, 2.6], vertical_alignment="bottom")
+        n_eq = c1.number_input("Nombre d'équipes", 0, len(equipes_a) + libres_eq, len(equipes_a), key=f"org_une_n_{f_ant}_{V}")
+        ok_eq = c2.form_submit_button("💾 Enregistrer le nombre", disabled=not edition, width="stretch")
+        c3.caption(f"{int((rattachement == f_ant).sum())} site(s) rattaché(s) · {libres_eq} équipe(s) encore sans antenne." + ("" if libres_eq else
+                   " Pour en ajouter ici, réduisez d'abord une autre antenne.") + " Une équipe retirée garde ses membres.")
+    if ok_eq and n_eq != len(equipes_a):
+        valider(O.placer_equipes(e, {**nb_eq, f_ant: int(n_eq)}), f"{NOMS[f_ant]} : {int(n_eq)} équipe(s).")
+
+    section_title("2. PERSONNEL, DU CHEF D'ANTENNE AUX CHAUFFEURS")
+    c1, c2 = st.columns(2)
+    depl = c1.toggle("Proposer aussi les agents en poste dans une autre antenne", key="org_f_depl", help="L'ancien poste d'un agent déplacé devient vacant : il n'occupe jamais deux postes.")
+    autre = c2.toggle("Proposer aussi les agents d'un autre profil", key="org_f_autre", help="L'agent choisi prend le profil du poste. Par exemple, un ingénieur nommé chef d'antenne devient « Chef d'antenne ».")
+    cibles = [("Chef d'antenne", O.CHEF, {"antenne": f_ant})] + [(poste, profil, {"equipe": i, "poste": poste}) for i in equipes_a for poste, profil in O.POSTES.items()]
+    cle = lambda lib, c: f"org_f_{c.get('equipe') or c['antenne']}_{lib}_{V}"  # noqa: E731
+    actuels = {cle(lib, c): O.titulaire(e, c.get("equipe", ""), c.get("poste", ""), c.get("antenne", "")) for lib, _, c in cibles}
+    for x, t in actuels.items():
+        st.session_state.setdefault(x, t)
+    choix = {x: st.session_state[x] for x in actuels}
+    ici = set(actuels.values()) - {""}
+
+    def champ(zone, lib, profil, c) -> None:
+        x = cle(lib, c)
+        pris = {p for y, p in choix.items() if p and y != x}  # un agent choisi ici disparaît des autres listes
+        profils = [profil] + ([p for p in O.PROFILS if p != profil] if autre else [])
+        ids = [i for pr in profils for i in O.candidats(e, pr, deja_affectes=True) if i not in pris and (depl or i in ici or i not in e["affectations"])]
+        opts = [""] + ids + ([choix[x]] if choix[x] and choix[x] not in ids else [])
+
+        def lire(i: str) -> str:
+            if not i:
+                return "— poste vacant —"
+            p, poste = e["personnel"][i], O.poste_de(e, i)
+            notes = ([p["profil"]] if p["profil"] != profil else []) + ([f"actuellement : {poste}"] if poste and i != actuels[x] else [])
+            return O.nom_complet(p) + (f" ({' ; '.join(notes)})" if notes else "")
+
+        zone.selectbox(lib, opts, key=x, format_func=lire, disabled=not edition)
+        if len(opts) == 1:
+            zone.caption("Aucun agent libre de ce profil.")
+
+    with st.container(border=True):
+        st.markdown(f"**Direction de l'antenne {NOMS[f_ant]}**")
+        champ(st.columns([1, 2])[0], *cibles[0])
+    if not equipes_a:
+        st.info("Cette antenne n'a pas encore d'équipe : indiquez leur nombre à l'étape 1 pour affecter ingénieurs, techniciens et chauffeurs.")
+    for i in equipes_a:
+        with st.container(border=True):
+            st.markdown(f"**{e['equipes'][i]['nom']}**")
+            for zone, c in zip(st.columns(4), [x for x in cibles if x[2].get("equipe") == i]):
+                champ(zone, *c)
+
+    demandes = [{"pid": choix[cle(lib, c)], **c} for lib, _, c in cibles]
+    changes = [(lib, c, actuels[cle(lib, c)], choix[cle(lib, c)]) for lib, _, c in cibles if actuels[cle(lib, c)] != choix[cle(lib, c)]]
+
+    def completer() -> None:
+        d, err = O.affecter(e, demandes, True)
+        if not err:
+            n, _ = O.proposer_affectations(d, f_ant)
+            for lib, _p, c in cibles[1:]:
+                st.session_state[cle(lib, c)] = O.titulaire(n, c["equipe"], c["poste"])
+
+    def annuler() -> None:
+        st.session_state.update(actuels)
+
+    if changes:
+        st.markdown(f"**{len(changes)} changement(s) à enregistrer**")
+        st.dataframe(pd.DataFrame([{"Équipe": e["equipes"][c["equipe"]]["nom"] if c.get("equipe") else "Direction", "Poste": lib, "Avant": nom_agent(a), "Après": nom_agent(b),
+                                    "Profil": f"{e['personnel'][b]['profil']} → {O.POSTES.get(lib, O.CHEF)}" if b and e["personnel"][b]["profil"] != O.POSTES.get(lib, O.CHEF) else "Inchangé",
+                                    "Poste quitté": O.poste_de(e, b) or "—"} for lib, c, a, b in changes]), width="stretch", hide_index=True)
+        st.caption("⚠️ Rien n'est encore enregistré : changer d'antenne ou d'onglet du menu abandonne ces choix.")
+    c1, c2, c3 = st.columns([1.3, 1.5, 1])
+    ok = c1.button("💾 Enregistrer les affectations", type="primary", disabled=not (edition and changes), width="stretch", key=f"org_une_ok_{V}")
+    c2.button("✨ Compléter avec les agents libres", on_click=completer, disabled=not (edition and equipes_a), width="stretch", key=f"org_une_auto_{V}",
+              help="Remplit les postes d'équipe vacants de cette antenne, d'abord avec les agents déjà dans la zone. Vous vérifiez avant d'enregistrer. Le chef d'antenne reste à votre choix.")
+    c3.button("Annuler les choix", on_click=annuler, disabled=not changes, width="stretch", key=f"org_une_non_{V}")
+    if ok:
+        n, err = O.affecter(e, demandes, True)
+        erreurs(err) if err else valider(n, f"{NOMS[f_ant]} : {len(changes)} changement(s) d'affectation enregistré(s).")
+
+
+with t_une:
+    panneau_antenne()
+
 # ============================================================================= NOUVEAU PERSONNEL
 with t_neuf:
     section_title("CRÉER UN AGENT")
@@ -168,7 +264,7 @@ with t_neuf:
             if err:
                 erreurs(err)
             else:
-                suite = {"Équipes": "Affectez-le dans l'onglet « Affectations ».", "Chefs d'antenne": "Affectez-le à une antenne dans l'onglet « Affectations »."}
+                suite = {"Équipes": "Affectez-le dans l'onglet « Affecter une antenne ».", "Chefs d'antenne": "Affectez-le dans l'onglet « Affecter une antenne »."}
                 valider(n, f"{O.nom_complet(n['personnel'][pid])} créé ({f_pro}, {pid}). "
                            + suite.get(O.categorie(f_pro), "Il figure dans l'onglet « Coordination et support »."))
     st.caption("Le profil décide du type de poste. **Ingénieur, technicien et chauffeur** rejoignent une équipe ; un **chef d'antenne** dirige une antenne sans être "
@@ -487,42 +583,6 @@ with t_aff:
             if st.button("✅ Appliquer toute la proposition", type="primary", disabled=not edition, key=f"org_prop_ok_{V}"):
                 valider(n_prop, f"{len(lignes)} affectation(s) enregistrée(s).")
 
-    section_title("AFFECTER DANS UNE ANTENNE")
-    c1, c2 = st.columns([1, 1.6], vertical_alignment="bottom")
-    f_ant = c1.selectbox("Antenne", list(NOMS) + ([""] if any(not q["antenne"] for q in e["equipes"].values()) else []), key="org_f_ant",
-                         format_func=lambda i: NOMS.get(i, "Équipes sans antenne"))
-    depl = c2.toggle("Proposer aussi les agents déjà en poste (pour les déplacer)", key="org_f_depl", help="L'ancien poste d'un agent déplacé devient vacant : il n'occupe jamais deux postes.")
-    equipes_a = [i for i, q in e["equipes"].items() if q["antenne"] == f_ant]
-
-    def champ(zone, libelle_, profil, cible):
-        t = O.titulaire(e, cible.get("equipe", ""), cible.get("poste", ""), cible.get("antenne", ""))
-        opts = [""] + O.candidats(e, profil, t, depl)
-        pid = zone.selectbox(libelle_, opts, opts.index(t), key=f"org_f_{cible.get('equipe') or cible['antenne']}_{libelle_}_{depl}_{V}", disabled=not edition,
-                             format_func=lambda i: nom_agent(i) + (f" (actuellement : {O.poste_de(e, i)})" if i and i != t and i in e["affectations"] else ""))
-        return {"pid": pid, **cible}
-
-    if not equipes_a and not f_ant:
-        st.info("Créez d'abord une antenne.")
-    else:
-        with st.form(f"org_aff_{f_ant}_{V}"):
-            demandes = []
-            if f_ant:
-                st.markdown(f"**Direction de l'antenne {NOMS[f_ant]}**")
-                demandes.append(champ(st.columns([1, 3])[0], O.CHEF, O.CHEF, {"antenne": f_ant}))
-            if not equipes_a:
-                st.info("Cette antenne n'a pas encore d'équipe (onglet « Équipes »).")
-            for i in equipes_a:
-                st.markdown(f"**{e['equipes'][i]['nom']}**")
-                demandes += [champ(z, poste, profil, {"equipe": i, "poste": poste}) for z, (poste, profil) in zip(st.columns(4), O.POSTES.items())]
-            ok_aff = st.form_submit_button("💾 Enregistrer les affectations", type="primary", disabled=not edition)
-        if ok_aff:
-            n, err = O.affecter(e, demandes)
-            if err:
-                erreurs(err)
-            elif n["affectations"] == e["affectations"]:
-                st.info("Aucun changement.")
-            else:
-                valider(n, f"Affectations enregistrées pour {NOMS.get(f_ant, 'les équipes sans antenne')}.")
     section_title("TOUS LES POSTES")
     tableau(postes, "org_postes", "Postes et affectations", "AER_affectations", filtres=["Antenne", "Poste", "État"], recherche=True, hauteur=420, unite="poste(s)",
             tri=["Antenne", "Équipe", "Poste", "Agent"], style=lambda d: style_map(d.style, lambda v: f"color:{RED};font-weight:600" if v == "À pourvoir" else "", subset=["État"]))
@@ -536,7 +596,7 @@ with t_coord:
     kpi_row([("Agents en fonction", str(len(c_act)), None), ("Profils représentés", str(c_act["Profil"].nunique()), None),
              ("Effectif souhaité", str(cible) if cible else "À définir", None),
              ("À recruter", str(sum(max((v or 0) - int((c_act["Profil"] == pr).sum()), 0) for pr, v in voulu.items())) if cible else "—", None)])
-    st.caption("Ce personnel n'est rattaché à aucune antenne ni équipe : il n'est donc jamais proposé dans l'onglet « Affectations ».")
+    st.caption("Ce personnel n'est rattaché à aucune antenne ni équipe : il n'est donc jamais proposé pour une équipe.")
     tableau(coord.drop(columns=["Affectation", "Ancienne antenne", "Catégorie"]), "org_coord", "Personnel de coordination et de support", "AER_coordination_support",
             filtres=["Profil", "Statut"], recherche=True, hauteur=360, tri=["Nom", "Prénom", "Profil", "Fonction"], classement="nom, puis prénom", unite="agent(s)")
     section_title("EFFECTIF SOUHAITÉ PAR PROFIL")

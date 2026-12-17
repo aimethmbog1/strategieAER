@@ -239,7 +239,7 @@ def test_parcours_de_la_page(page, monkeypatch):
     _clic(at, "Calculer selon le nombre de sites")
     e = _etat(at)
     q = next(i for i, x in e["equipes"].items() if x["antenne"] == ids["NORD"])
-    at.selectbox(key=f"org_f_{q}_Ingénieur_False_{v()}").set_value(pid)
+    at.selectbox(key=f"org_f_{q}_Ingénieur_{v()}").set_value(pid).run()
     _clic(at, "Enregistrer les affectations")
     assert _etat(at)["affectations"][pid] == {"equipe": q, "poste": "Ingénieur"}
     _clic(at, "Appliquer toute la proposition")
@@ -289,3 +289,64 @@ def test_consultation_seule(page, monkeypatch):
     monkeypatch.setattr("utils.auth.role", lambda: "lecteur")
     at = page()
     assert not at.exception and next(b for b in at.button if "Créer l'agent" in b.label).disabled
+
+
+# ----------------------------------------------------------------------------- affecter une antenne
+def test_affecter_avec_changement_de_profil(e):
+    pid = _id(e, "DJAWOE")
+    choix = [{"antenne": _ant(e, "SUD"), "pid": pid}]
+    assert O.affecter(e, choix)[1], "refusé sans accord"
+    n, err = O.affecter(e, choix, True)
+    assert not err and n["personnel"][pid]["profil"] == O.CHEF and e["personnel"][pid]["profil"] == "Ingénieur"
+
+
+def test_proposition_limitee_a_une_antenne(e):
+    a = _ant(e, "NORD")
+    _, l = O.proposer_affectations(e, a)
+    assert len(l) and set(l["Antenne"]) == {"NORD"}
+
+
+def test_onglet_affecter_une_antenne(page):
+    at = page()
+    v = lambda: at.session_state["_org_v"]  # noqa: E731
+    e = _etat(at) if O.REGISTRE in at.session_state else None
+    a = next(o for o in [_ant(e, "NORD")])
+    at.selectbox(key="org_f_ant").set_value(a).run()
+    assert any("pas encore d'équipe" in i.value for i in at.info)
+    at.number_input(key=f"org_une_n_{a}_{v()}").set_value(2)
+    _clic(at, "Enregistrer le nombre")
+    e = _etat(at)
+    eq = [i for i, q in e["equipes"].items() if q["antenne"] == a]
+    assert len(eq) == 2 and at.selectbox(key="org_f_ant").value == a, "l'antenne choisie reste affichée"
+    k = lambda i, p: f"org_f_{i}_{p}_{v()}"  # noqa: E731
+    # un agent choisi disparaît des autres listes
+    tech = at.selectbox(key=k(eq[0], "Technicien 1")).options[1]
+    at.selectbox(key=k(eq[0], "Technicien 1")).select_index(1).run()
+    for i, p in ((eq[0], "Technicien 2"), (eq[1], "Technicien 1"), (eq[1], "Technicien 2")):
+        assert tech not in at.selectbox(key=k(i, p)).options
+    assert not _etat(at)["affectations"], "rien n'est enregistré avant le bouton"
+    # compléter : les postes vacants se remplissent, le choix fait à la main est gardé
+    choisi = at.selectbox(key=k(eq[0], "Technicien 1")).value
+    _clic(at, "Compléter avec les agents libres")
+    assert at.selectbox(key=k(eq[0], "Technicien 1")).value == choisi
+    assert all(at.selectbox(key=k(i, p)).value for i in eq for p in O.POSTES) and not at.selectbox(key=k(a, O.CHEF)).value
+    # chef d'un autre profil, après accord explicite
+    assert len(at.selectbox(key=k(a, O.CHEF)).options) == 3
+    at.toggle(key="org_f_autre").set_value(True).run()
+    chef = next(i for i, p in _etat(at)["personnel"].items() if p["profil"] == "Cadre" and p["statut"] == "Actif")
+    at.selectbox(key=k(a, O.CHEF)).set_value(chef).run()
+    _clic(at, "Enregistrer les affectations")
+    n = _etat(at)
+    assert len(n["affectations"]) == 9 and n["affectations"][chef] == {"antenne": a} and n["personnel"][chef]["profil"] == O.CHEF
+    # déplacer un agent vers une autre antenne libère son ancien poste ; annuler remet l'état enregistré
+    b = _ant(n, "SUD")
+    at.toggle(key="org_f_autre").set_value(False).run()
+    at.selectbox(key="org_f_ant").set_value(b).run()
+    assert chef not in [x for x in at.selectbox(key=k(b, O.CHEF)).options]
+    at.toggle(key="org_f_depl").set_value(True).run()
+    at.selectbox(key=k(b, O.CHEF)).set_value(chef).run()
+    _clic(at, "Annuler les choix")
+    assert not at.selectbox(key=k(b, O.CHEF)).value
+    at.selectbox(key=k(b, O.CHEF)).set_value(chef).run()
+    _clic(at, "Enregistrer les affectations")
+    assert _etat(at)["affectations"][chef] == {"antenne": b} and not O.titulaire(_etat(at), antenne=a)
