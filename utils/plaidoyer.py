@@ -16,6 +16,7 @@ import pandas as pd
 
 from pathlib import Path
 
+from .parc_compteurs import DEPART, source
 from .storage import consulter
 
 _SEED_BUDGET = Path(__file__).resolve().parent.parent / "data" / "budget_sdmse_2027.csv"
@@ -44,7 +45,7 @@ AUDIENCES = {
 # Références validées (rapports institutionnels 2026) — modifiables et datées dans la page
 REFERENCES_DEFAUT = [
     ("Centrales solaires opérationnelles", "Operational solar mini-grids", 437, "centrales", "Rapport institutionnel 2026 (Phase I : 166 · Phase II : 184 · Phase III T1 : 87)"),
-    ("Compteurs à prépaiement installés", "Prepaid meters installed", 8600, "compteurs", "Rapport institutionnel 2026 (Phase I : 1 347 · II : 3 981 · III : 2 873)"),
+    ("Compteurs à prépaiement installés", "Prepaid meters installed", DEPART["nombre"], "compteurs", source(DEPART)),
     ("Potentiel de ménages desservables", "Households that can be served", 59516, "ménages", "Rapport institutionnel 2026"),
     ("Abonnés réels (2026, partiel)", "Actual subscribers (2026, partial)", 31790, "abonnés", "Rapport institutionnel 2026"),
     ("Énergie facturée cumulée", "Cumulative energy billed", 24990851, "kWh", "Data Center AER, cumul"),

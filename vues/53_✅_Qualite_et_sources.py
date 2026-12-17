@@ -5,11 +5,11 @@ import pandas as pd
 import streamlit as st
 
 from utils import organisation as O
+from utils import parc_compteurs as PC
 from utils import qualite as Q
 from utils.auth import auth_desactivee, peut_modifier, role, utilisateur
 from utils.fichiers import COMPTEURS, RACINE, fichier_de_travail
 from utils.loader import get_data
-from utils.parametres import valeur
 from utils.recharges import COLONNES_BASE, enrichir, lire_classeur_recharges
 from utils.storage import charger
 from utils.tableau import tableau
@@ -42,7 +42,7 @@ def _recharges():
 contenu, _ = fichier_de_travail(COMPTEURS)
 with st.spinner("Contrôle des données…"):
     cl = _compteurs(hashlib.sha1(contenu).hexdigest(), contenu) if contenu else None
-    controles, details = Q.controler(data, cl, _recharges(), float(valeur("recettes", "parc", 8600) or 0), O.lire(data.equipes_rows, data.unassigned))
+    controles, details = Q.controler(data, cl, _recharges(), float(PC.reference_recettes()), O.lire(data.equipes_rows, data.unassigned))
 ind = Q.tableau_indicateurs()
 a_verifier = int((controles["Résultat"] == Q.ALERTE).sum())
 kpi_row([("Contrôles conformes", f"{int((controles['Résultat'] == Q.OK).sum())} / {len(controles)}", None), ("Points à vérifier", str(a_verifier), None),

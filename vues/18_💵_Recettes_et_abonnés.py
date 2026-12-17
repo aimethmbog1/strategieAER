@@ -4,6 +4,7 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
+from utils import parc_compteurs as PC
 from utils.qualite import bandeau
 from utils.tableau import tableau
 from utils.data import NAVY, GOLD
@@ -79,13 +80,13 @@ with st.expander("📥 Importer des états de vente", expanded=ventes.empty):
 
 section_title("RÉFÉRENCES POUR LES TAUX")
 c1, c2, c3 = st.columns(3)
-parc = c1.number_input("Compteurs installés (parc de référence)", 0, 1_000_000, int(valeur("recettes", "parc", 8600)), step=100,
-                       help="Valeur validée 2026 : 8 600 (Phases I à III) — à actualiser")
+parc = c1.number_input("Compteurs enregistrés (parc de référence)", 0, 1_000_000, PC.reference_recettes(), step=1,
+                       help=f"{PC.source()}. Sans modification de votre part, ce nombre suit le dernier export.")
 potentiel = c2.number_input("Potentiel de ménages desservables", 0, 10_000_000, int(valeur("recettes", "potentiel", 59516)), step=100,
                             help="Valeur validée : 59 516 — à actualiser")
 fenetre = c3.number_input("Compteur actif = au moins un achat dans les N derniers jours", 7, 365,
                           int(valeur("recettes", "fenetre", 90)))
-memoriser("recettes", "parc", int(parc))
+PC.memoriser_reference(parc)
 memoriser("recettes", "potentiel", int(potentiel))
 memoriser("recettes", "fenetre", int(fenetre))
 

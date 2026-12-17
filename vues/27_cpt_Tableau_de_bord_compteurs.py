@@ -12,6 +12,7 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
+from utils.parc_compteurs import retenir
 from utils.qualite import bandeau
 from utils.tableau import tableau
 from utils.data import GOLD, GREEN, NAVY, RED
@@ -113,6 +114,7 @@ with st.spinner("Lecture du classeur (première ouverture : quelques secondes)�
         st.error(f"Lecture du classeur impossible : {exc}")
         st.stop()
 
+retenir(cl.compteurs, cl.sous_titre)
 cl = avec_antennes(cl, antennes_publiees)
 st.caption(cl.sous_titre.split(" Choisissez")[0] if cl.sous_titre else
            "Export Holley rattaché aux 499 centrales du parc solaire AER.")

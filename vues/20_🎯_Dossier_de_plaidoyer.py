@@ -3,6 +3,7 @@ import streamlit as st
 
 from utils.auth import journaliser, peut_voir_paie
 from utils.loader import get_data
+from utils import parc_compteurs as PC
 from utils.plaidoyer import (
     AUDIENCES, REFERENCES_DEFAUT, SECTIONS, TEXTES_ANCIENS, TEXTES_DEFAUT, annexe_excel, controles, generer_pdf, indicateurs,
     remplir, valeurs_gabarit,
@@ -47,7 +48,7 @@ def _refs() -> pd.DataFrame:
                           "Date": "2026", "Statut": "À actualiser"} for a, b, c, d, e in REFERENCES_DEFAUT])
 
 
-refs_base = session_ou_stockage("plaidoyer_references", _refs)
+refs_base = PC.corriger_references(session_ou_stockage("plaidoyer_references", _refs))
 # Ajoute les références par défaut apparues depuis le dernier enregistrement (sans toucher aux lignes existantes).
 _manquantes = _refs()[~_refs()["Indicateur"].isin(refs_base["Indicateur"])]
 if not _manquantes.empty:
@@ -106,6 +107,8 @@ for _i, _r in tx.iterrows():
         for _j, _col in enumerate(("fr", "en")):
             if str(_r[_col]).strip() == TEXTES_ANCIENS[_r["cle"]][_j].strip():
                 tx.at[_i, _col] = TEXTES_DEFAUT[_r["cle"]][_j]
+for _col in ("fr", "en"):
+    tx[_col] = tx[_col].map(PC.corriger_texte)
 if st.button("↺ Recharger les textes types argumentés", help="Remplace les cinq parties (FR et EN) par les textes "
              "types de l'application. Vos modifications actuelles seront perdues."):
     tx = _textes()
