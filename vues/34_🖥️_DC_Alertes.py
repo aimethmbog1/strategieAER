@@ -96,7 +96,7 @@ with t_enc:
                 suite = f"NON ACQUITTÉE — {niv}" + (
                     f" ; escalade au niveau {pp[0].niveau} à {pp[1]:%H:%M le %d/%m}" if pp else " ; dernier niveau atteint")
             st.markdown(
-                f"<div class='dc-al' style='border-left-color:{COULEURS.get(a.severite, '#9CA3AF')}'>"
+                f"<div class='dc-al' style='border-left-color:{COULEURS.get(a.severite, '#6B7280')}'>"
                 f"<b>{ICONES.get(a.severite, '')} n° {a.id} — {html.escape(a.titre)}</b>"
                 f"<small>{a.severite} · {html.escape(str(codes.get(a.equipement_id, '—')))} · {html.escape(a.systeme or '—')} · "
                 f"{a.origine} · émise le {a.emise:%d/%m/%Y à %H:%M} (il y a {format_duree(depuis)})</small>"

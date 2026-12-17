@@ -26,11 +26,11 @@ st.markdown("""<style>
 .tb-cle span{display:block;color:#4B5563;font-size:.82rem;font-weight:600}
 .tb-cle b{display:block;color:#052E16;font-size:1.45rem;line-height:1.3;white-space:nowrap}
 .tb-cle small{color:#6B7280;font-size:.75rem}
-.tb-bandeau h2{color:#fff;margin:0;font-size:1.45rem}.tb-bandeau p{margin:.2rem 0 0 0;opacity:.9;font-size:.9rem}
+.tb-bandeau h1{color:#fff;margin:0;padding:0;font-size:1.45rem}.tb-bandeau p{margin:.2rem 0 0 0;opacity:.9;font-size:.9rem}
 </style>""", unsafe_allow_html=True)
 
 auj = pd.Timestamp.now(tz="Africa/Douala")
-st.markdown(f"""<div class="tb-bandeau"><h2>Tableau de bord de l'Agence d'Électrification Rurale</h2>
+st.markdown(f"""<div class="tb-bandeau"><h1>Tableau de bord de l'Agence d'Électrification Rurale</h1>
 <p>Synthèse de tous les modules de l'application · situation au {auj:%d/%m/%Y à %H:%M} (heure de Douala)</p></div>""",
             unsafe_allow_html=True)
 

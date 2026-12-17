@@ -24,10 +24,10 @@ if data is None or data.sites is None or data.sites.empty:
 
 # ----------------------------------------------------------------------------- style des tuiles
 TUILES = [  # (clé module, libellé, icône, couleur)
-    ("di", "Créer une DI", "🚨", "#C0392B"), ("bi", "Bons d'intervention", "🧾", "#E67E22"),
-    ("equipements", "Parc solaire en exploitation", "☀️", "#27AE60"), ("planning", "Préventif & planning", "🗓️", "#2E86C1"),
-    ("stocks", "Stocks", "📦", "#8E44AD"), ("achats", "Achats", "🛒", "#16A085"),
-    ("budgets", "Budgets", "💰", "#D4AC0D"), ("ressources", "Ressources", "👷", "#5D6D7E"),
+    ("di", "Créer une DI", "🚨", "#C0392B"), ("bi", "Bons d'intervention", "🧾", "#B45309"),
+    ("equipements", "Parc solaire en exploitation", "☀️", "#1E7A44"), ("planning", "Préventif & planning", "🗓️", "#21618C"),
+    ("stocks", "Stocks", "📦", "#8E44AD"), ("achats", "Achats", "🛒", "#0E6655"),
+    ("budgets", "Budgets", "💰", "#7D6608"), ("ressources", "Ressources", "👷", "#5D6D7E"),
     ("analyses", "Analyses", "📊", "#1F3A5F"), ("terrain", "Mode terrain", "📱", "#117A65"),
 ]
 css = "".join(f".st-key-tuile_{k} button{{background:{c};color:#fff;border:0;min-height:92px;border-radius:10px;"
@@ -153,14 +153,14 @@ def accueil():
     c1, c2 = st.columns(2)
     with c1:
         compteurs("Mes infos DI", {s: int((di["statut"] == s).sum()) for s in gc.STATUTS_DI},
-                  {"Nouvelle": "#C0392B", "Acceptée": "#27AE60", "Refusée": "#7F8C8D", "Annulée": "#566573"})
+                  {"Nouvelle": "#C0392B", "Acceptée": "#1E7A44", "Refusée": "#566573", "Annulée": "#566573"})
     with c2:
         vals = {"À planif.": int((bi["statut"] == "À planifier").sum()), "Planifié": int((bi["statut"] == "Planifié").sum()),
                 "En cours": int((bi["statut"] == "En cours").sum()),
                 "Att. pièces": int((bi["statut"] == "En attente de pièces").sum()),
                 "Terminé": int((bi["statut"] == "Terminé").sum()), "Clôturé": int((bi["statut"] == "Clôturé").sum())}
-        compteurs("Mes infos BI", vals, {"À planif.": "#C0392B", "Planifié": "#2E86C1", "En cours": "#E67E22",
-                                         "Att. pièces": "#8E44AD", "Terminé": "#27AE60", "Clôturé": "#1F3A5F"})
+        compteurs("Mes infos BI", vals, {"À planif.": "#C0392B", "Planifié": "#21618C", "En cours": "#B45309",
+                                         "Att. pièces": "#8E44AD", "Terminé": "#1E7A44", "Clôturé": "#1F3A5F"})
     st.write("")
     cl = classe_site()
     k = gc.kpis_bi(bi, auj)

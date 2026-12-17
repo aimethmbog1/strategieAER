@@ -78,7 +78,7 @@ cols = st.columns(4)
 for i, r in etat.iterrows():
     with cols[i % 4]:
         sev = r["État"]
-        st.markdown(f"<div class='dc-sys' style='background:{COULEURS.get(sev, '#9CA3AF')}'><b>{ICONES.get(sev, '⚪')} "
+        st.markdown(f"<div class='dc-sys' style='background:{COULEURS.get(sev, '#6B7280')}'><b>{ICONES.get(sev, '⚪')} "
                     f"{r['Système']}</b><span>{r['Équipements']} équipement(s) · {r['Alertes en cours']} alerte(s) · "
                     f"{r['Écarts ouverts']} écart(s)"
                     f"<br>{r['En panne / dégradés']} en panne ou dégradé(s) · {r['Informations à compléter']} à compléter"
@@ -120,7 +120,7 @@ with c1:
     t = eq.groupby(["systeme", "criticite"])["quantite"].sum().reset_index()
     fig = px.bar(t, y="systeme", x="quantite", color="criticite", orientation="h",
                  color_discrete_map={"Critique": COULEURS["Critique"], "Haute": COULEURS["Avertissement"],
-                                     "Moyenne": "#2563EB", "Basse": "#9CA3AF"},
+                                     "Moyenne": "#2563EB", "Basse": "#6B7280"},
                  labels={"systeme": "", "quantite": "Unités", "criticite": "Criticité"})
     fig.update_yaxes(categoryorder="total ascending")
     fig.update_layout(legend=dict(orientation="h", y=-0.2))

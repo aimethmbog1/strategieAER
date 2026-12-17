@@ -27,6 +27,11 @@ HEADING_FONT = "'Outfit', 'Plus Jakarta Sans', sans-serif"
 # Menu latéral : fond dégradé, liens animés, page active mise en évidence (accent ambre)
 STYLE_MENU = """
 <style>
+/* Lisibilité (WCAG 2.2 AA) : légendes au contraste suffisant, tableaux de texte défilants sur téléphone, cibles de 24 px */
+[data-testid="stMain"] [data-testid="stCaptionContainer"], [data-testid="stMain"] [data-testid="stCaptionContainer"] p {color:#5B5F66 !important; opacity:1 !important}
+[data-testid="stMain"] [data-testid="stMarkdownContainer"] table {display:block; max-width:100%; overflow-x:auto}
+[data-testid="stFileUploaderDropzone"] span, [data-testid="stFileUploaderDropzoneInstructions"] * {color:#4B5058 !important}
+[data-testid="stMain"] button[aria-label="Clear all"] {min-width:24px; min-height:24px}
 [data-testid="stSidebar"] {
   background: linear-gradient(185deg, #052E16 0%, #0A3A24 42%, #0C2F45 100%) !important;
   box-shadow: 4px 0 24px rgba(5, 46, 22, .25);

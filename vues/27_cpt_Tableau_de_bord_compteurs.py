@@ -478,7 +478,7 @@ with onglets[5]:
                 st.session_state[CLE_PLAN] = fusion
                 st.warning("Suivi gardé pour cette session seulement : base de données indisponible.")
             st.rerun()
-        st.download_button("⬇️ Exporter le plan d'action (CSV)", _csv(plan), "plan_action_compteurs.csv", "text/csv",
+        st.download_button("⬇️ Exporter le plan d'action (CSV)", lambda d=plan: _csv(d), "plan_action_compteurs.csv", "text/csv",
                            key="tdbc_dl_plan")
 
 # ----------------------------------------------------------------------------- 7. adresses à valider
@@ -516,7 +516,7 @@ with onglets[6]:
                 st.session_state[CLE_DECISIONS] = fusion
                 st.warning("Décisions gardées pour cette session seulement : base de données indisponible.")
             st.rerun()
-        st.download_button("⬇️ Exporter (CSV)", _csv(adr), "adresses_a_valider.csv", "text/csv", key="tdbc_dl_adr")
+        st.download_button("⬇️ Exporter (CSV)", lambda d=adr: _csv(d), "adresses_a_valider.csv", "text/csv", key="tdbc_dl_adr")
 
 # ----------------------------------------------------------------------------- 8. liste des compteurs
 with onglets[7]:
@@ -558,7 +558,8 @@ with onglets[8]:
 with onglets[9]:
     section_title("Classeur et onglets volumineux")
     st.caption("Ces onglets (≈ 36 000 lignes chacun) ne sont lus qu'à la demande.")
-    st.download_button("⬇️ Classeur Excel complet", contenu, "tableau_de_bord_compteurs_AER_complet.xlsx",
+    st.download_button("⬇️ Classeur Excel complet", lambda c=contenu: c,  # préparé au clic : 12 Mo partaient à chaque ouverture
+                        "tableau_de_bord_compteurs_AER_complet.xlsx",
                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="tdbc_dl_xlsx")
     for onglet, fichier, aide in [
         ("Export Holley corrigé", "export_holley_corrige.csv",
@@ -571,7 +572,7 @@ with onglets[9]:
                 df_o = _onglet(cle, contenu, onglet)
                 st.dataframe(df_o.head(500), width="stretch", hide_index=True, height=300)
                 st.caption(f"{_n(len(df_o))} lignes (500 premières affichées).")
-                st.download_button(f"⬇️ {onglet} (CSV)", _csv(df_o), fichier, "text/csv", key=f"tdbc_dl_{fichier}")
+                st.download_button(f"⬇️ {onglet} (CSV)", lambda d=df_o: _csv(d), fichier, "text/csv", key=f"tdbc_dl_{fichier}")
             except KeyError:
                 st.info(f"Onglet « {onglet} » absent de ce classeur.")
 

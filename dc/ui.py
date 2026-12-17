@@ -10,7 +10,7 @@ ROLES_INSPECTION = {"admin", "direction", "sdmse", "technicien"}
 ROLES_GESTION = {"admin", "sdmse"}          # registre, seuils, listes de contrôle
 ROLES_SENSIBLE = {"admin", "sdmse"}         # adressage IP, constats de sécurité
 
-COULEURS = {"OK": "#16A34A", "Information": "#2563EB", "Avertissement": "#D97706", "Critique": "#DC2626", "—": "#9CA3AF"}
+COULEURS = {"OK": "#15803D", "Information": "#2563EB", "Avertissement": "#B45309", "Critique": "#DC2626", "—": "#6B7280"}
 ICONES = {"OK": "🟢", "Information": "🔵", "Avertissement": "🟠", "Critique": "🔴", "—": "⚪"}
 
 
@@ -42,19 +42,19 @@ def initialiser() -> None:
 def style() -> None:
     st.markdown("""<style>
 .dc-bandeau{background:linear-gradient(90deg,#0F172A,#1F3864);color:#fff;border-radius:14px;padding:.9rem 1.2rem;margin-bottom:.8rem}
-.dc-bandeau h2{color:#fff;margin:0;font-size:1.35rem}.dc-bandeau p{margin:.15rem 0 0 0;opacity:.85;font-size:.88rem}
+.dc-bandeau h1{color:#fff;margin:0;padding:0;font-size:1.35rem}.dc-bandeau p{margin:.15rem 0 0 0;opacity:.85;font-size:.88rem}
 .dc-sys{border-radius:12px;padding:.7rem .8rem;color:#fff;min-height:104px}
-.dc-sys b{display:block;font-size:.95rem}.dc-sys span{font-size:.8rem;opacity:.95}
+.dc-sys b{display:block;font-size:.95rem}.dc-sys span{font-size:.8rem}
 .dc-badge{display:inline-block;border-radius:10px;padding:0 .5rem;color:#fff;font-size:.78rem;font-weight:600}
 </style>""", unsafe_allow_html=True)
 
 
 def bandeau(titre: str, sous_titre: str) -> None:
-    st.markdown(f"<div class='dc-bandeau'><h2>{titre}</h2><p>{sous_titre}</p></div>", unsafe_allow_html=True)
+    st.markdown(f"<div class='dc-bandeau'><h1>{titre}</h1><p>{sous_titre}</p></div>", unsafe_allow_html=True)
 
 
 def badge(sev: str) -> str:
-    return f"<span class='dc-badge' style='background:{COULEURS.get(sev, '#9CA3AF')}'>{sev}</span>"
+    return f"<span class='dc-badge' style='background:{COULEURS.get(sev, '#6B7280')}'>{sev}</span>"
 
 
 def colorer_severite(v):
@@ -62,9 +62,9 @@ def colorer_severite(v):
     return f"background-color:{c};color:white;font-weight:600" if c and v != "—" else ""
 
 
-COULEURS_SYSTEME = {"Alimentation électrique": "#F59E0B", "Refroidissement": "#38BDF8", "Réseau": "#22C55E",
-                    "Serveurs et stockage": "#6366F1", "Supervision": "#A855F7", "Environnement": "#64748B",
-                    "Détection et extinction incendie": "#EF4444", "Sécurité physique": "#0EA5E9"}
+COULEURS_SYSTEME = {"Alimentation électrique": "#B45309", "Refroidissement": "#0369A1", "Réseau": "#15803D",
+                    "Serveurs et stockage": "#4F46E5", "Supervision": "#7E22CE", "Environnement": "#64748B",
+                    "Détection et extinction incendie": "#B91C1C", "Sécurité physique": "#0E7490"}
 
 
 def html_baie(nom: str, titre: str, eq, ecarts_par_eq: dict, hauteur: int = 42, px_u: int = 15) -> str:
@@ -103,8 +103,8 @@ STYLE_BAIES = """<style>
 .baie .bt small{display:block;font-weight:400;font-size:10px;opacity:.8}
 .baie .bp{color:#CBD5E1;text-align:center;margin-top:4px;font-size:10px}
 .baie .u{position:relative;box-sizing:border-box;border-radius:3px;margin-bottom:1px;display:flex;align-items:center;justify-content:center}
-.baie .vide{background:#334155;opacity:.55}
-.baie .u span{position:absolute;left:4px;color:#E2E8F0;font-size:9px}
+.baie .vide{background:#2A3649}
+.baie .u span{position:absolute;left:4px;color:#FFFFFF;font-size:9px}
 .baie .eq b{color:#fff;font-size:11px;text-shadow:0 1px 1px rgba(0,0,0,.4);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:230px}
 .leg{display:flex;flex-wrap:wrap;gap:10px;font-size:12px;margin:6px 0 10px 0}.leg i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:4px;vertical-align:middle}
 </style>"""
