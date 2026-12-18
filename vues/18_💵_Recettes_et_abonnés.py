@@ -161,6 +161,14 @@ fig = px.bar(mens, x="Date", y="Recettes (FCFA)", color_discrete_sequence=[NAVY]
 fig.update_xaxes(dtick="M1", tickformat="%m/%Y")
 st.plotly_chart(plotly_base_layout(fig, height=360, legend=False), width="stretch")
 
+section_title("LISTE DES TRANSACTIONS")
+trans = p.sort_values("Date", ascending=False).reset_index(drop=True)
+tableau(trans, "rec_trans", f"Transactions sur la période ({len(trans)})", "AER_transactions",
+        filtres=["Localité"], recherche=True, tri=["Compteur", "Localité"], totaux=["Montant (FCFA)", "Énergie (kWh)"],
+        config={"Date": st.column_config.DatetimeColumn("Date", format="DD/MM/YYYY HH:mm"),
+                "Montant (FCFA)": st.column_config.NumberColumn(format="%d"),
+                "Énergie (kWh)": st.column_config.NumberColumn(format="%.1f")}, unite="transaction(s)")
+
 if p["Localité"].astype(str).str.strip().ne("").any():
     section_title("PAR LOCALITÉ")
     toutes_loc = sorted({x for x in p["Localité"].astype(str).str.strip() if x})
