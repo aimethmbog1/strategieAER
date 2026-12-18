@@ -5,8 +5,10 @@ import plotly.express as px
 import streamlit as st
 
 from utils import parc_compteurs as PC
+from utils.fichiers import COMPTEURS, fichier_de_travail
 from utils.qualite import bandeau
 from utils.tableau import tableau
+from utils.tableau_compteurs import lire_classeur
 from utils.data import NAVY, GOLD
 from utils.loader import get_data
 from utils.storage import mettre_a_jour, session_ou_stockage
@@ -48,6 +50,26 @@ def _lire_vente(f) -> pd.DataFrame:
         return pd.read_csv(f, sep=None, engine="python")
     except Exception as exc:
         raise ValueError(str(exc) or type(exc).__name__) from exc
+
+
+@st.cache_data(show_spinner=False, max_entries=2)
+def _registre_compteurs(_contenu: bytes) -> pd.DataFrame:
+    """Correspondance compteur → localité, lue dans le Tableau de bord des compteurs (classeur Holley) :
+    plus fiable que la colonne Localité d'un fichier de recharges, souvent absente ou mal orthographiée."""
+    r = lire_classeur(_contenu).compteurs[["N° compteur", "Localité"]].rename(columns={"N° compteur": "Compteur"})
+    r["Compteur"] = r["Compteur"].astype(str).str.strip()
+    r["Localité"] = r["Localité"].astype(str).str.strip()
+    return r[r["Compteur"] != ""].drop_duplicates("Compteur")
+
+
+def _registre() -> pd.DataFrame | None:
+    contenu, _ = fichier_de_travail(COMPTEURS)
+    if not contenu:
+        return None
+    try:
+        return _registre_compteurs(contenu)
+    except Exception:  # noqa: BLE001
+        return None
 
 
 st.title("💵 Recettes et abonnés")
@@ -169,8 +191,53 @@ tableau(trans, "rec_trans", f"Transactions sur la période ({len(trans)})", "AER
                 "Montant (FCFA)": st.column_config.NumberColumn(format="%d"),
                 "Énergie (kWh)": st.column_config.NumberColumn(format="%.1f")}, unite="transaction(s)")
 
-if p["Localité"].astype(str).str.strip().ne("").any():
+registre = _registre()
+if registre is not None and not registre.empty:
     section_title("PAR LOCALITÉ")
+    toutes_loc = sorted({x for x in registre["Localité"] if x})
+    choix_loc = st.multiselect("Filtrer sur une ou plusieurs localités", toutes_loc, key="rec_loc_choix",
+                               help="Localités du Tableau de bord des compteurs : chaque compteur y est rattaché, "
+                                    "même s'il n'a pas rechargé sur la période. La période ci-dessus s'applique aussi ici.")
+    p_rattache = p.assign(Compteur=p["Compteur"].astype(str).str.strip()).merge(
+        registre.rename(columns={"Localité": "_loc_reg"}), on="Compteur", how="left")
+    non_rattaches = int(p_rattache["_loc_reg"].isna().sum())
+    p_rattache["Localité"] = p_rattache["_loc_reg"].fillna(p_rattache["Localité"])
+
+    reg_sel = registre[registre["Localité"].isin(choix_loc)] if choix_loc else registre
+    p_loc = p_rattache[p_rattache["Compteur"].isin(reg_sel["Compteur"])] if choix_loc else p_rattache
+
+    actif = p_loc.groupby("Localité").agg(**{"Recettes (FCFA)": ("Montant (FCFA)", "sum"),
+                                             "Compteurs ayant rechargé": ("Compteur", "nunique"),
+                                             "Transactions": ("Compteur", "size")}).reset_index()
+    loc = reg_sel.groupby("Localité").size().rename("Compteurs enregistrés").reset_index().merge(actif, on="Localité", how="left")
+    for c in ("Recettes (FCFA)", "Compteurs ayant rechargé", "Transactions"):
+        loc[c] = loc[c].fillna(0)
+    loc["Recette par compteur enregistré (FCFA)"] = (loc["Recettes (FCFA)"] / loc["Compteurs enregistrés"]).round(0)
+    tableau(loc.sort_values("Recettes (FCFA)", ascending=False), "rec_loc", "Recettes par localité", "AER_recettes_par_localite", recherche=True,
+            tri=["Localité"], hauteur=None, classement="recettes décroissantes",
+            totaux=["Recettes (FCFA)", "Compteurs enregistrés", "Compteurs ayant rechargé", "Transactions"],
+            config={c: st.column_config.NumberColumn(format="%d") for c in
+                    ("Recettes (FCFA)", "Compteurs enregistrés", "Compteurs ayant rechargé", "Recette par compteur enregistré (FCFA)")},
+            unite="localité(s)")
+    if non_rattaches:
+        st.caption(f"{non_rattaches} transaction(s) sur la période portent un n° de compteur absent du Tableau de bord des "
+                   "compteurs : elles restent comptées dans la localité indiquée par le fichier de recharges, si elle existe.")
+
+    if choix_loc:
+        section_title(f"COMPTEURS — {', '.join(choix_loc)}")
+        agrege = p_loc.groupby("Compteur").agg(**{"Recettes (FCFA)": ("Montant (FCFA)", "sum"),
+                                                  "Transactions": ("Montant (FCFA)", "size")}).reset_index()
+        cpt = reg_sel[["Compteur", "Localité"]].merge(agrege, on="Compteur", how="left")
+        for c in ("Recettes (FCFA)", "Transactions"):
+            cpt[c] = cpt[c].fillna(0)
+        tableau(cpt.sort_values(["Localité", "Recettes (FCFA)"], ascending=[True, False]), "rec_cpt",
+                f"Compteurs des localités sélectionnées ({len(cpt)})", "AER_compteurs_par_localite",
+                recherche=True, tri=["Localité", "Compteur"], hauteur=None, totaux=["Recettes (FCFA)", "Transactions"],
+                config={c: st.column_config.NumberColumn(format="%d") for c in ("Recettes (FCFA)", "Transactions")}, unite="compteur(s)")
+elif p["Localité"].astype(str).str.strip().ne("").any():
+    section_title("PAR LOCALITÉ")
+    st.caption("Rattachement par la seule colonne Localité du fichier de recharges : déposez le classeur du "
+               "Tableau de bord des compteurs pour un rattachement plus fiable, par numéro de compteur.")
     toutes_loc = sorted({x for x in p["Localité"].astype(str).str.strip() if x})
     choix_loc = st.multiselect("Filtrer sur une ou plusieurs localités", toutes_loc, key="rec_loc_choix",
                                help="Laissez vide pour voir toutes les localités. La période ci-dessus s'applique aussi ici.")
