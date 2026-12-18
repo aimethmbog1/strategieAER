@@ -32,6 +32,24 @@ def _fcfa(x):
     return f"{x:,.0f} F".replace(",", " ")
 
 
+def _lire_vente(f) -> pd.DataFrame:
+    """Lit un CSV ou Excel déposé par l'utilisateur, même mal étiqueté (par ex. un export HTML renommé .xls,
+    fréquent avec certains systèmes de caisse) : le format réel est détecté par le contenu, pas par l'extension."""
+    f.seek(0)
+    tete = f.read(2048)
+    f.seek(0)
+    try:
+        if tete[:4] == b"PK\x03\x04":  # xlsx réel (archive zip)
+            return pd.read_excel(f, engine="openpyxl")
+        if b"<html" in tete.lower() or b"<table" in tete.lower():  # export HTML renommé .xls/.xlsx
+            return pd.read_html(f)[0]
+        if tete[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":  # xls réel (ancien format binaire)
+            return pd.read_excel(f, engine="xlrd")
+        return pd.read_csv(f, sep=None, engine="python")
+    except Exception as exc:
+        raise ValueError(str(exc) or type(exc).__name__) from exc
+
+
 st.title("💵 Recettes et abonnés")
 bandeau("realisation")
 st.caption("Importez les états de vente (système Holley ou future application de vente de l'AER). L'application "
@@ -45,35 +63,48 @@ with st.expander("📥 Importer des états de vente", expanded=ventes.empty):
                                 key="ventes_files")
     if fichiers:
         f0 = fichiers[0]
-        brut = pd.read_csv(f0, sep=None, engine="python") if f0.name.lower().endswith(".csv") else pd.read_excel(f0)
-        f0.seek(0)
-        cols = ["(absente)"] + list(brut.columns)
-        c = st.columns(5)
-        def choix(col, lib, motif):
-            g = _devine(brut.columns, motif)
-            return col.selectbox(lib, cols, index=cols.index(g) if g in cols else 0, key=f"v_map_{lib}")
-        m_date = choix(c[0], "Date de vente", r"date|time|heure")
-        m_cpt = choix(c[1], "N° de compteur", r"meter|compteur|n°|numero|number")
-        m_mnt = choix(c[2], "Montant (FCFA)", r"amount|montant|money|fcfa|prix|total")
-        m_kwh = choix(c[3], "Énergie (kWh)", r"kwh|energy|énergie|unit")
-        m_loc = choix(c[4], "Localité", r"address|adresse|localit|site|village")
-        st.dataframe(brut.head(5).astype(str), width="stretch", hide_index=True)
-        if st.button("Intégrer ces états", type="primary", disabled="(absente)" in (m_date, m_cpt, m_mnt)):
-            lots = []
-            for f in fichiers:
-                d = pd.read_csv(f, sep=None, engine="python") if f.name.lower().endswith(".csv") else pd.read_excel(f)
-                lots.append(pd.DataFrame({
-                    "Date": pd.to_datetime(d[m_date], errors="coerce", dayfirst=True),
-                    "Compteur": d[m_cpt].astype(str).str.strip(),
-                    "Montant (FCFA)": pd.to_numeric(d[m_mnt], errors="coerce"),
-                    "Énergie (kWh)": pd.to_numeric(d[m_kwh], errors="coerce") if m_kwh != "(absente)" else float("nan"),
-                    "Localité": d[m_loc].astype(str).str.strip().str.title() if m_loc != "(absente)" else "",
-                }).dropna(subset=["Date", "Montant (FCFA)"]))
-            neuf = pd.concat(lots, ignore_index=True)
-            tout = pd.concat([ventes, neuf], ignore_index=True).drop_duplicates(keep="first")
-            mettre_a_jour("ventes_register", tout.reset_index(drop=True), f"import de {len(neuf)} vente(s)")
-            st.success(f"{len(neuf)} vente(s) intégrée(s) ({len(tout) - len(ventes)} nouvelle(s) après dédoublonnage).")
-            st.rerun()
+        try:
+            brut = _lire_vente(f0)
+        except ValueError as exc:
+            st.error(f"« {f0.name} » n'est pas exploitable : {exc}")
+            brut = None
+        if brut is not None:
+            cols = ["(absente)"] + list(brut.columns)
+            c = st.columns(5)
+            def choix(col, lib, motif):
+                g = _devine(brut.columns, motif)
+                return col.selectbox(lib, cols, index=cols.index(g) if g in cols else 0, key=f"v_map_{lib}")
+            m_date = choix(c[0], "Date de vente", r"date|time|heure")
+            m_cpt = choix(c[1], "N° de compteur", r"meter|compteur|n°|numero|number")
+            m_mnt = choix(c[2], "Montant (FCFA)", r"amount|montant|money|fcfa|prix|total")
+            m_kwh = choix(c[3], "Énergie (kWh)", r"kwh|energy|énergie|unit")
+            m_loc = choix(c[4], "Localité", r"address|adresse|localit|site|village")
+            st.dataframe(brut.head(5).astype(str), width="stretch", hide_index=True)
+            if st.button("Intégrer ces états", type="primary", disabled="(absente)" in (m_date, m_cpt, m_mnt)):
+                lots, erreurs = [], []
+                for f in fichiers:
+                    try:
+                        d = _lire_vente(f)
+                    except ValueError as exc:
+                        erreurs.append(f"« {f.name} » ignoré : {exc}")
+                        continue
+                    lots.append(pd.DataFrame({
+                        "Date": pd.to_datetime(d[m_date], errors="coerce", dayfirst=True),
+                        "Compteur": d[m_cpt].astype(str).str.strip(),
+                        "Montant (FCFA)": pd.to_numeric(d[m_mnt], errors="coerce"),
+                        "Énergie (kWh)": pd.to_numeric(d[m_kwh], errors="coerce") if m_kwh != "(absente)" else float("nan"),
+                        "Localité": d[m_loc].astype(str).str.strip().str.title() if m_loc != "(absente)" else "",
+                    }).dropna(subset=["Date", "Montant (FCFA)"]))
+                for e in erreurs:
+                    st.warning(e)
+                if lots:
+                    neuf = pd.concat(lots, ignore_index=True)
+                    tout = pd.concat([ventes, neuf], ignore_index=True).drop_duplicates(keep="first")
+                    mettre_a_jour("ventes_register", tout.reset_index(drop=True), f"import de {len(neuf)} vente(s)")
+                    st.success(f"{len(neuf)} vente(s) intégrée(s) ({len(tout) - len(ventes)} nouvelle(s) après dédoublonnage).")
+                    st.rerun()
+                else:
+                    st.error("Aucun des fichiers déposés n'a pu être intégré.")
     if not ventes.empty and st.button("🗑️ Vider les ventes enregistrées"):
         mettre_a_jour("ventes_register", _vide(), "ventes vidées")
         st.rerun()
