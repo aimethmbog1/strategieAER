@@ -220,33 +220,46 @@ if registre is not None and not registre.empty:
     p_loc = p_rattache[p_rattache["Compteur"].isin(reg_sel["Compteur"])] if choix_loc else p_rattache
 
     actif = p_loc.groupby("Localité").agg(**{"Recettes (FCFA)": ("Montant (FCFA)", "sum"),
+                                             "Énergie (kWh)": ("Énergie (kWh)", "sum"),
                                              "Compteurs ayant rechargé": ("Compteur", "nunique"),
                                              "Transactions": ("Compteur", "size")}).reset_index()
     loc = reg_sel.groupby("Localité").size().rename("Compteurs enregistrés").reset_index().merge(actif, on="Localité", how="left")
-    for c in ("Recettes (FCFA)", "Compteurs ayant rechargé", "Transactions"):
+    for c in ("Recettes (FCFA)", "Énergie (kWh)", "Compteurs ayant rechargé", "Transactions"):
         loc[c] = loc[c].fillna(0)
     loc["Recette par compteur enregistré (FCFA)"] = (loc["Recettes (FCFA)"] / loc["Compteurs enregistrés"]).round(0)
     tableau(loc.sort_values("Recettes (FCFA)", ascending=False), "rec_loc", "Recettes par localité", "AER_recettes_par_localite", recherche=True,
             tri=["Localité"], hauteur=None, classement="recettes décroissantes",
-            totaux=["Recettes (FCFA)", "Compteurs enregistrés", "Compteurs ayant rechargé", "Transactions"],
-            config={c: st.column_config.NumberColumn(format="%d") for c in
-                    ("Recettes (FCFA)", "Compteurs enregistrés", "Compteurs ayant rechargé", "Recette par compteur enregistré (FCFA)")},
+            totaux=["Recettes (FCFA)", "Énergie (kWh)", "Compteurs enregistrés", "Compteurs ayant rechargé", "Transactions"],
+            config={**{c: st.column_config.NumberColumn(format="%d") for c in
+                       ("Recettes (FCFA)", "Compteurs enregistrés", "Compteurs ayant rechargé", "Recette par compteur enregistré (FCFA)")},
+                    "Énergie (kWh)": st.column_config.NumberColumn(format="%.1f")},
             unite="localité(s)")
     if non_rattaches:
         st.caption(f"{non_rattaches} transaction(s) sur la période portent un n° de compteur absent du Tableau de bord des "
                    "compteurs : elles restent comptées dans la localité indiquée par le fichier de recharges, si elle existe.")
 
+    if loc["Recettes (FCFA)"].gt(0).any():
+        section_title("TOP 10 LOCALITÉS (RECETTES)")
+        top10 = loc.sort_values("Recettes (FCFA)", ascending=False).head(10)
+        fig = px.bar(top10, x="Localité", y="Recettes (FCFA)", color_discrete_sequence=[GOLD],
+                     title="Top 10 des localités par recettes (FCFA)")
+        fig.update_xaxes(categoryorder="total descending")
+        st.plotly_chart(plotly_base_layout(fig, height=360, legend=False), width="stretch")
+
     if choix_loc:
         section_title(f"COMPTEURS — {', '.join(choix_loc)}")
         agrege = p_loc.groupby("Compteur").agg(**{"Recettes (FCFA)": ("Montant (FCFA)", "sum"),
+                                                  "Énergie (kWh)": ("Énergie (kWh)", "sum"),
                                                   "Transactions": ("Montant (FCFA)", "size")}).reset_index()
         cpt = reg_sel[["Compteur", "Localité"]].merge(agrege, on="Compteur", how="left")
-        for c in ("Recettes (FCFA)", "Transactions"):
+        for c in ("Recettes (FCFA)", "Énergie (kWh)", "Transactions"):
             cpt[c] = cpt[c].fillna(0)
         tableau(cpt.sort_values(["Localité", "Recettes (FCFA)"], ascending=[True, False]), "rec_cpt",
                 f"Compteurs des localités sélectionnées ({len(cpt)})", "AER_compteurs_par_localite",
-                recherche=True, tri=["Localité", "Compteur"], hauteur=None, totaux=["Recettes (FCFA)", "Transactions"],
-                config={c: st.column_config.NumberColumn(format="%d") for c in ("Recettes (FCFA)", "Transactions")}, unite="compteur(s)")
+                recherche=True, tri=["Localité", "Compteur"], hauteur=None,
+                totaux=["Recettes (FCFA)", "Énergie (kWh)", "Transactions"],
+                config={**{c: st.column_config.NumberColumn(format="%d") for c in ("Recettes (FCFA)", "Transactions")},
+                        "Énergie (kWh)": st.column_config.NumberColumn(format="%.1f")}, unite="compteur(s)")
 elif p["Localité"].astype(str).str.strip().ne("").any():
     section_title("PAR LOCALITÉ")
     st.caption("Rattachement par la seule colonne Localité du fichier de recharges : déposez le classeur du "
@@ -256,20 +269,33 @@ elif p["Localité"].astype(str).str.strip().ne("").any():
                                help="Laissez vide pour voir toutes les localités. La période ci-dessus s'applique aussi ici.")
     p_loc = p[p["Localité"].astype(str).str.strip().isin(choix_loc)] if choix_loc else p
 
-    loc = p_loc.groupby("Localité").agg(**{"Recettes (FCFA)": ("Montant (FCFA)", "sum"), "Compteurs": ("Compteur", "nunique"),
+    loc = p_loc.groupby("Localité").agg(**{"Recettes (FCFA)": ("Montant (FCFA)", "sum"),
+                                           "Énergie (kWh)": ("Énergie (kWh)", "sum"), "Compteurs": ("Compteur", "nunique"),
                                            "Transactions": ("Compteur", "size")}).reset_index()
     loc["Recette par compteur (FCFA)"] = (loc["Recettes (FCFA)"] / loc["Compteurs"]).round(0)
     tableau(loc.sort_values("Recettes (FCFA)", ascending=False), "rec_loc", "Recettes par localité", "AER_recettes_par_localite", recherche=True,
-            tri=["Localité"], hauteur=None, classement="recettes décroissantes", totaux=["Recettes (FCFA)", "Compteurs", "Transactions"],
-            config={c: st.column_config.NumberColumn(format="%d") for c in ("Recettes (FCFA)", "Recette par compteur (FCFA)")}, unite="localité(s)")
+            tri=["Localité"], hauteur=None, classement="recettes décroissantes",
+            totaux=["Recettes (FCFA)", "Énergie (kWh)", "Compteurs", "Transactions"],
+            config={**{c: st.column_config.NumberColumn(format="%d") for c in ("Recettes (FCFA)", "Recette par compteur (FCFA)")},
+                    "Énergie (kWh)": st.column_config.NumberColumn(format="%.1f")}, unite="localité(s)")
+
+    if loc["Recettes (FCFA)"].gt(0).any():
+        section_title("TOP 10 LOCALITÉS (RECETTES)")
+        top10 = loc.sort_values("Recettes (FCFA)", ascending=False).head(10)
+        fig = px.bar(top10, x="Localité", y="Recettes (FCFA)", color_discrete_sequence=[GOLD],
+                     title="Top 10 des localités par recettes (FCFA)")
+        fig.update_xaxes(categoryorder="total descending")
+        st.plotly_chart(plotly_base_layout(fig, height=360, legend=False), width="stretch")
 
     if choix_loc:
         section_title(f"COMPTEURS — {', '.join(choix_loc)}")
         cpt = p_loc.groupby(["Localité", "Compteur"]).agg(
-            **{"Recettes (FCFA)": ("Montant (FCFA)", "sum"), "Transactions": ("Montant (FCFA)", "size")}).reset_index()
+            **{"Recettes (FCFA)": ("Montant (FCFA)", "sum"), "Énergie (kWh)": ("Énergie (kWh)", "sum"),
+               "Transactions": ("Montant (FCFA)", "size")}).reset_index()
         tableau(cpt.sort_values(["Localité", "Recettes (FCFA)"], ascending=[True, False]), "rec_cpt",
                 f"Compteurs des localités sélectionnées ({cpt['Compteur'].nunique()})", "AER_compteurs_par_localite",
-                recherche=True, tri=["Localité", "Compteur"], hauteur=None, totaux=["Recettes (FCFA)", "Transactions"],
-                config={"Recettes (FCFA)": st.column_config.NumberColumn(format="%d")}, unite="compteur(s)")
+                recherche=True, tri=["Localité", "Compteur"], hauteur=None, totaux=["Recettes (FCFA)", "Énergie (kWh)", "Transactions"],
+                config={"Recettes (FCFA)": st.column_config.NumberColumn(format="%d"),
+                        "Énergie (kWh)": st.column_config.NumberColumn(format="%.1f")}, unite="compteur(s)")
 
 render_sidebar_footer(data.generated_on if data else "")
