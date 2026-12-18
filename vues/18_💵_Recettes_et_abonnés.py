@@ -57,7 +57,7 @@ with st.expander("📥 Importer des états de vente", expanded=ventes.empty):
         m_mnt = choix(c[2], "Montant (FCFA)", r"amount|montant|money|fcfa|prix|total")
         m_kwh = choix(c[3], "Énergie (kWh)", r"kwh|energy|énergie|unit")
         m_loc = choix(c[4], "Localité", r"address|adresse|localit|site|village")
-        st.dataframe(brut.head(5), width="stretch", hide_index=True)
+        st.dataframe(brut.head(5).astype(str), width="stretch", hide_index=True)
         if st.button("Intégrer ces états", type="primary", disabled="(absente)" in (m_date, m_cpt, m_mnt)):
             lots = []
             for f in fichiers:

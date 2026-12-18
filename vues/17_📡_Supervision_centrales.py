@@ -57,7 +57,7 @@ with st.expander("📥 Importer des exports", expanded=mes.empty):
         m_prod = choix(c3, "Production", r"yield|production|pv|generation|énergie produite|energy")
         m_cons = choix(c4, "Consommation", r"consum|consommation|load|charge")
         m_alar = choix(c5, "Alarmes / sévérité", r"alarm|sever|sévér|fault|défaut")
-        st.dataframe(brut.head(5), width="stretch", hide_index=True)
+        st.dataframe(brut.head(5).astype(str), width="stretch", hide_index=True)
         if st.button("Intégrer ces fichiers", type="primary", disabled=(m_date == "(absente)" or m_prod == "(absente)")):
             lots = []
             for f in fichiers:
