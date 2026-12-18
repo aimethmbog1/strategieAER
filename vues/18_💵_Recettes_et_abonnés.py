@@ -132,16 +132,20 @@ with st.expander("📥 Importer des états de vente", expanded=ventes.empty):
         st.rerun()
 
 section_title("RÉFÉRENCES POUR LES TAUX")
-c1, c2, c3 = st.columns(3)
+c1, c2, c3, c4 = st.columns(4)
 parc = c1.number_input("Compteurs enregistrés (parc de référence)", 0, 1_000_000, PC.reference_recettes(), step=1,
                        help=f"{PC.source()}. Sans modification de votre part, ce nombre suit le dernier export.")
 potentiel = c2.number_input("Potentiel de ménages desservables", 0, 10_000_000, int(valeur("recettes", "potentiel", 59516)), step=100,
                             help="Valeur validée : 59 516 — à actualiser")
 fenetre = c3.number_input("Compteur actif = au moins un achat dans les N derniers jours", 7, 365,
                           int(valeur("recettes", "fenetre", 90)))
+tarif = c4.number_input("Tarif (FCFA par kWh)", 1, 100_000, int(valeur("recettes", "tarif", 100)), step=10,
+                        help="Sert à estimer l'énergie (recettes ÷ tarif) pour les transactions dont le fichier importé "
+                             "n'indique pas l'énergie. Les valeurs d'énergie réellement importées ne sont jamais remplacées.")
 PC.memoriser_reference(parc)
 memoriser("recettes", "potentiel", int(potentiel))
 memoriser("recettes", "fenetre", int(fenetre))
+memoriser("recettes", "tarif", int(tarif))
 
 if ventes.empty:
     st.info("Aucune vente enregistrée : importez un état de vente pour calculer les indicateurs.")
@@ -150,6 +154,8 @@ if ventes.empty:
 
 v = ventes.copy()
 v["Date"] = pd.to_datetime(v["Date"])
+v["Énergie estimée"] = v["Énergie (kWh)"].isna()
+v["Énergie (kWh)"] = v["Énergie (kWh)"].fillna(v["Montant (FCFA)"] / tarif)
 dmin, dmax = v["Date"].min().date(), v["Date"].max().date()
 per = st.date_input("Période", (dmin, dmax), min_value=dmin, max_value=dmax, format="DD/MM/YYYY")
 d0, d1 = (pd.Timestamp(per[0]), pd.Timestamp(per[1]) + pd.Timedelta(days=1)) if isinstance(per, tuple) and len(per) == 2 \
@@ -160,12 +166,16 @@ acheteurs = p["Compteur"].nunique()
 
 kpi_row([
     ("Recettes sur la période", _fcfa(p["Montant (FCFA)"].sum()), None),
-    ("Énergie vendue", f"{p['Énergie (kWh)'].sum():,.0f} kWh".replace(",", " ") if p["Énergie (kWh)"].notna().any() else "—", None),
+    ("Énergie vendue", f"{p['Énergie (kWh)'].sum():,.0f} kWh".replace(",", " ") if len(p) else "—", None),
     ("Transactions", f"{len(p):,}".replace(",", " "), None),
     ("Compteurs acheteurs (période)", f"{acheteurs:,}".replace(",", " "), None),
     (f"Compteurs actifs ({fenetre} j)", f"{actifs:,}".replace(",", " "), None),
     ("Panier moyen", _fcfa(p["Montant (FCFA)"].mean()) if len(p) else "—", None),
 ])
+estimees = int(p["Énergie estimée"].sum())
+if estimees:
+    st.caption(f"Énergie estimée (recettes ÷ {int(tarif)} FCFA/kWh) pour {estimees:,} transaction(s) sur {len(p):,} sans "
+               "énergie indiquée dans le fichier importé.".replace(",", " "))
 g1, g2 = st.columns(2)
 with g1:
     st.plotly_chart(gauge_indicator(actifs / parc * 100 if parc else 0, f"Taux d'activité du parc ({fenetre} j)",
@@ -189,7 +199,10 @@ tableau(trans, "rec_trans", f"Transactions sur la période ({len(trans)})", "AER
         filtres=["Localité"], recherche=True, tri=["Compteur", "Localité"], totaux=["Montant (FCFA)", "Énergie (kWh)"],
         config={"Date": st.column_config.DatetimeColumn("Date", format="DD/MM/YYYY HH:mm"),
                 "Montant (FCFA)": st.column_config.NumberColumn(format="%d"),
-                "Énergie (kWh)": st.column_config.NumberColumn(format="%.1f")}, unite="transaction(s)")
+                "Énergie (kWh)": st.column_config.NumberColumn(format="%.1f"),
+                "Énergie estimée": st.column_config.CheckboxColumn(help=f"Calculée (recettes ÷ {int(tarif)} FCFA/kWh) faute "
+                                                                    "d'énergie indiquée dans le fichier importé.")},
+        unite="transaction(s)")
 
 registre = _registre()
 if registre is not None and not registre.empty:
