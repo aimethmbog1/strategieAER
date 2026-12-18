@@ -246,6 +246,14 @@ if registre is not None and not registre.empty:
         fig.update_xaxes(categoryorder="total descending")
         st.plotly_chart(plotly_base_layout(fig, height=360, legend=False), width="stretch")
 
+    if loc["Énergie (kWh)"].gt(0).any():
+        section_title("TOP 10 LOCALITÉS (ÉNERGIE)")
+        top10e = loc.sort_values("Énergie (kWh)", ascending=False).head(10)
+        fige = px.bar(top10e, x="Localité", y="Énergie (kWh)", color_discrete_sequence=[NAVY],
+                      title="Top 10 des localités par énergie vendue (kWh)")
+        fige.update_xaxes(categoryorder="total descending")
+        st.plotly_chart(plotly_base_layout(fige, height=360, legend=False), width="stretch")
+
     if choix_loc:
         section_title(f"COMPTEURS — {', '.join(choix_loc)}")
         agrege = p_loc.groupby("Compteur").agg(**{"Recettes (FCFA)": ("Montant (FCFA)", "sum"),
@@ -286,6 +294,14 @@ elif p["Localité"].astype(str).str.strip().ne("").any():
                      title="Top 10 des localités par recettes (FCFA)")
         fig.update_xaxes(categoryorder="total descending")
         st.plotly_chart(plotly_base_layout(fig, height=360, legend=False), width="stretch")
+
+    if loc["Énergie (kWh)"].gt(0).any():
+        section_title("TOP 10 LOCALITÉS (ÉNERGIE)")
+        top10e = loc.sort_values("Énergie (kWh)", ascending=False).head(10)
+        fige = px.bar(top10e, x="Localité", y="Énergie (kWh)", color_discrete_sequence=[NAVY],
+                      title="Top 10 des localités par énergie vendue (kWh)")
+        fige.update_xaxes(categoryorder="total descending")
+        st.plotly_chart(plotly_base_layout(fige, height=360, legend=False), width="stretch")
 
     if choix_loc:
         section_title(f"COMPTEURS — {', '.join(choix_loc)}")
