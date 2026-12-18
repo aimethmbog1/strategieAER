@@ -132,11 +132,25 @@ st.plotly_chart(plotly_base_layout(fig, height=360, legend=False), width="stretc
 
 if p["Localité"].astype(str).str.strip().ne("").any():
     section_title("PAR LOCALITÉ")
-    loc = p.groupby("Localité").agg(**{"Recettes (FCFA)": ("Montant (FCFA)", "sum"), "Compteurs": ("Compteur", "nunique"),
-                                       "Transactions": ("Compteur", "size")}).reset_index()
+    toutes_loc = sorted({x for x in p["Localité"].astype(str).str.strip() if x})
+    choix_loc = st.multiselect("Filtrer sur une ou plusieurs localités", toutes_loc, key="rec_loc_choix",
+                               help="Laissez vide pour voir toutes les localités. La période ci-dessus s'applique aussi ici.")
+    p_loc = p[p["Localité"].astype(str).str.strip().isin(choix_loc)] if choix_loc else p
+
+    loc = p_loc.groupby("Localité").agg(**{"Recettes (FCFA)": ("Montant (FCFA)", "sum"), "Compteurs": ("Compteur", "nunique"),
+                                           "Transactions": ("Compteur", "size")}).reset_index()
     loc["Recette par compteur (FCFA)"] = (loc["Recettes (FCFA)"] / loc["Compteurs"]).round(0)
     tableau(loc.sort_values("Recettes (FCFA)", ascending=False), "rec_loc", "Recettes par localité", "AER_recettes_par_localite", recherche=True,
             tri=["Localité"], hauteur=None, classement="recettes décroissantes", totaux=["Recettes (FCFA)", "Compteurs", "Transactions"],
             config={c: st.column_config.NumberColumn(format="%d") for c in ("Recettes (FCFA)", "Recette par compteur (FCFA)")}, unite="localité(s)")
+
+    if choix_loc:
+        section_title(f"COMPTEURS — {', '.join(choix_loc)}")
+        cpt = p_loc.groupby(["Localité", "Compteur"]).agg(
+            **{"Recettes (FCFA)": ("Montant (FCFA)", "sum"), "Transactions": ("Montant (FCFA)", "size")}).reset_index()
+        tableau(cpt.sort_values(["Localité", "Recettes (FCFA)"], ascending=[True, False]), "rec_cpt",
+                f"Compteurs des localités sélectionnées ({cpt['Compteur'].nunique()})", "AER_compteurs_par_localite",
+                recherche=True, tri=["Localité", "Compteur"], hauteur=None, totaux=["Recettes (FCFA)", "Transactions"],
+                config={"Recettes (FCFA)": st.column_config.NumberColumn(format="%d")}, unite="compteur(s)")
 
 render_sidebar_footer(data.generated_on if data else "")
